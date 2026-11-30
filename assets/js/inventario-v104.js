@@ -132,13 +132,13 @@ function generalCreate(reload,ui=adjustmentUI){
  code.value='Automático';code.disabled=true;reason.append(opt('','Seleccione motivo'));for(const [v,t] of ui.motives)reason.append(opt(v,t));
  warehouse.append(opt('','Seleccione bodega'));qty.inputMode='decimal';qty.placeholder='0,00000000';just.rows=3;just.maxLength=4000;files.multiple=true;files.accept='.pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg';
  let product=null,origin=null,busy=false,reviewed=null,seq=0,token=uuid(),submitted=false;
- const data=()=>({motivo_codigo:Number(reason.value),producto_id:Number(product?.id||0),bodega_id:Number(warehouse.value),cantidad:qty.value.trim().replace(',','.'),...(ui.recovery?{kardex_id:origin?.id||0}:{})});
+ const data=()=>({motivo_codigo:Number(reason.value),producto_id:Number(product?.id||0),bodega_id:Number(warehouse.value),cantidad:qty.value.trim().replace(',','.'),...((ui.recovery||ui.returns)?{kardex_id:origin?.id||0}:{})});
  const fingerprint=()=>JSON.stringify(data());
  const invalidate=()=>{seq++;reviewed=null;preview.replaceChildren();save.disabled=true;};
- const search=btn(ui.recovery?'Buscar pérdida':'Buscar producto',async()=>{try{if(ui.recovery){const x=await pickLossOrigin();if(!x||!d.open||submitted)return;origin=x;product={id:x.producto_id,sku:x.sku,nombre:x.producto};productText.textContent=x.sku+' · '+x.producto+' | '+x.perdida;warehouse.replaceChildren(opt(x.bodega_id,x.bodega));warehouse.value=String(x.bodega_id);qty.value=String(x.cantidad_perdida);invalidate();review.disabled=false;return;}const p=await window.RutaHDBuscadorProductos.openSingle({title:'Producto del ajuste'});if(p&&d.open){product=Array.isArray(p)?p[0]:p;productText.textContent=product.sku+' · '+product.nombre;invalidate();}}catch(e){error(status,e);}});
- const lock=on=>{busy=on;close.disabled=on;for(const x of [reason,warehouse,qty,just,files,search,review,back])x.disabled=on||submitted||(ui.recovery&&(x===reason||x===warehouse));save.disabled=on||!reviewed;};
- const review=btn('Revisar ajuste',async()=>{if(busy||submitted)return;const v=data();if(!v.motivo_codigo||!v.producto_id||!v.bodega_id||(ui.recovery&&!v.kardex_id)||!/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,8})?$/.test(v.cantidad)||!Number(v.cantidad)){error(status,{message:'Seleccione motivo, producto, bodega y una cantidad positiva de hasta ocho decimales.'});return;}
-  invalidate();const ticket=seq;review.disabled=true;status.textContent='Revisando…';try{const x=await api()[ui.preview](v);if(!d.open||ticket!==seq)return;const p=x.plan;const t=table(['Concepto','Anterior','Posterior']);row(t.b,['Disponible',num(p.disponible_anterior),num(p.disponible_actual)]);row(t.b,['Físico',num(p.fisico_anterior),num(p.fisico_actual)]);row(t.b,['CPP',num(p.cpp_anterior),num(p.cpp_actual)]);preview.append(el('h3','Revisión preliminar'),t.wrap,el('p','Valor del ajuste: $ '+num(p.valor_movimiento)),el('p','Tránsito y comprometido se conservan. Guardar no modifica stock.'));if(ui.tax)preview.append(el('p','Evaluación de aviso SII: '+(p.evaluacion_aviso_sii||'Pendiente')));if(ui.recovery)preview.append(el('p','Costo histórico: $ '+num(p.costo_unitario_snapshot)),el('p','Cantidad original perdida: '+num(p.perdida_original)),el('p','Pendiente matemático: '+num(p.pendiente_actual)+' (no se admite otra recuperación de la misma pérdida).'));reviewed=fingerprint();save.disabled=false;status.textContent='';}catch(e){if(ticket===seq)error(status,e);}finally{if(d.open&&!busy&&!submitted)review.disabled=false;}
+ const search=btn(ui.returns?'Buscar documento de origen':ui.recovery?'Buscar pérdida':'Buscar producto',async()=>{try{if(ui.returns){if(!reason.value||submitted)return;const selectedCode=reason.value;const x=await pickReturnOrigin(Number(selectedCode));if(!x||!d.open||submitted||reason.value!==selectedCode)return;origin=x;product={id:x.producto_id,sku:x.sku,nombre:x.producto};productText.textContent=x.sku+' · '+x.producto+' | '+x.folio;warehouse.replaceChildren(opt(x.bodega_id,x.bodega));warehouse.value=String(x.bodega_id);qty.value=String(x.saldo_solicitable);invalidate();review.disabled=false;return;}if(ui.recovery){const x=await pickLossOrigin();if(!x||!d.open||submitted)return;origin=x;product={id:x.producto_id,sku:x.sku,nombre:x.producto};productText.textContent=x.sku+' · '+x.producto+' | '+x.perdida;warehouse.replaceChildren(opt(x.bodega_id,x.bodega));warehouse.value=String(x.bodega_id);qty.value=String(x.cantidad_perdida);invalidate();review.disabled=false;return;}const p=await window.RutaHDBuscadorProductos.openSingle({title:'Producto del ajuste'});if(p&&d.open){product=Array.isArray(p)?p[0]:p;productText.textContent=product.sku+' · '+product.nombre;invalidate();}}catch(e){error(status,e);}});
+ const lock=on=>{busy=on;close.disabled=on;for(const x of [reason,warehouse,qty,just,files,search,review,back])x.disabled=on||submitted||(ui.recovery&&(x===reason||x===warehouse))||(ui.returns&&x===warehouse);save.disabled=on||!reviewed;};
+ const review=btn('Revisar ajuste',async()=>{if(busy||submitted)return;const v=data();if(!v.motivo_codigo||!v.producto_id||!v.bodega_id||((ui.recovery||ui.returns)&&!v.kardex_id)||!/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,8})?$/.test(v.cantidad)||!Number(v.cantidad)){error(status,{message:'Seleccione motivo, producto, bodega y una cantidad positiva de hasta ocho decimales.'});return;}
+  invalidate();const ticket=seq;review.disabled=true;status.textContent='Revisando…';try{const x=await api()[ui.preview](v);if(!d.open||ticket!==seq)return;const p=x.plan;const t=table(['Concepto','Anterior','Posterior']);row(t.b,['Disponible',num(p.disponible_anterior),num(p.disponible_actual)]);row(t.b,['Físico',num(p.fisico_anterior),num(p.fisico_actual)]);row(t.b,['CPP',num(p.cpp_anterior),num(p.cpp_actual)]);preview.append(el('h3','Revisión preliminar'),t.wrap,el('p','Valor del ajuste: $ '+num(p.valor_movimiento)),el('p','Tránsito y comprometido se conservan. Guardar no modifica stock.'));if(ui.returns)preview.append(el('p','Documento original: '+p.referencia_folio),el('p','Costo unitario: $ '+num(p.costo_unitario_snapshot)),el('p','Saldo documental posterior: '+num(p.referencia_pendiente)),el('p','Revisión tributaria pendiente. No emite DTE.'));if(ui.tax)preview.append(el('p','Evaluación de aviso SII: '+(p.evaluacion_aviso_sii||'Pendiente')));if(ui.recovery)preview.append(el('p','Costo histórico: $ '+num(p.costo_unitario_snapshot)),el('p','Cantidad original perdida: '+num(p.perdida_original)),el('p','Pendiente matemático: '+num(p.pendiente_actual)+' (no se admite otra recuperación de la misma pérdida).'));reviewed=fingerprint();save.disabled=false;status.textContent='';}catch(e){if(ticket===seq)error(status,e);}finally{if(d.open&&!busy&&!submitted)review.disabled=false;}
  },'button ghost');
  const back=btn('Cerrar',()=>{if(!busy)d.close();});
  const save=btn('Guardar',async()=>{if(busy||!reviewed||reviewed!==fingerprint())return;const fs=Array.from(files.files||[]);if(just.value.trim().length<10||!fs.length||fs.length>3||fs.reduce((n,f)=>n+f.size,0)>2097152){error(status,{message:'Ingrese una justificación de al menos diez caracteres y de uno a tres respaldos (2 MB en total).'});return;}
@@ -151,6 +151,7 @@ function generalCreate(reload,ui=adjustmentUI){
  content.append(grid,field('Producto',productText),search,review,preview,field('Justificación obligatoria',just),field('Respaldos (PDF, JPG, PNG)',files),el('p','Máximo tres archivos y 2 MB en total.'),fileSummary,status);foot.append(back,save);
  d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
  if(ui.recovery){reason.value='410';reason.disabled=true;warehouse.disabled=true;return;}
+ if(ui.returns){warehouse.disabled=true;search.disabled=true;reason.addEventListener('change',()=>{origin=null;product=null;productText.textContent='Sin seleccionar';warehouse.replaceChildren(opt('','Seleccione documento'));qty.value='';invalidate();search.disabled=!reason.value;review.disabled=true;});return;}
  (async()=>{try{const w=await api().inventoryWarehouses();if(!d.open)return;for(const b of w)warehouse.append(opt(b.id,b.nombre));if(w.length===1)warehouse.value=String(w[0].id);review.disabled=!w.length;if(!w.length)error(status,{message:'No hay bodegas activas asignadas a la sucursal.'});}catch(e){error(status,e);}})();
 }
 const lossTaxLabels={NO_APLICA:'No aplica aviso',NO_REQUIERE_AVISO:'No requiere aviso',REQUIERE_AVISO:'Requiere aviso (gestión externa pendiente)'};
@@ -182,10 +183,10 @@ async function appendLossTax(d,content,foot,o,reload,ui){
 }
 async function generalDetail(id,reload,ui=adjustmentUI){
  const {d,content,foot,close}=modal(ui.title),status=el('p','Cargando…','hd-doc-status');content.append(status);foot.append(btn('Cerrar',()=>d.close()));
- try{const x=await api()[ui.detail](id);if(!d.open)return;const o=x.operacion,t=table(['SKU','Producto','Bodega','Cantidad','Variación',ui.recovery?'Costo histórico':'CPP','Kardex']);
+ try{const x=await api()[ui.detail](id);if(!d.open)return;const o=x.operacion,t=table(['SKU','Producto','Bodega','Cantidad','Variación',ui.returns?'Costo unitario':ui.recovery?'Costo histórico':'CPP','Kardex']);
  for(const l of x.detalles)row(t.b,[l.sku,l.producto,l.bodega,num(l.cantidad),num(l.delta_disponible),num(l.costo_unitario_snapshot),l.kardex_id||'Pendiente']);
  const attachments=el('section');attachments.append(el('h3','Respaldos'));for(const a of x.respaldos||[]){const b=btn(a.nombre,async()=>{b.disabled=true;try{const blob=await api()[ui.attachment](id,a.id);const url=URL.createObjectURL(blob),link=el('a');link.href=url;link.download=a.nombre;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){error(status,e);}finally{b.disabled=false;}});attachments.append(b);}
- status.textContent='';content.replaceChildren(el('h3',o.numero_interno+' · '+o.estado_nombre),el('p',o.motivo_nombre_snapshot),el('p',o.justificacion),t.wrap,attachments,el('p','Revisión tributaria: '+o.revision_tributaria),...(ui.tax?[el('p','Evaluación de aviso SII: '+(o.evaluacion_aviso_sii||'Sin evaluar')),el('p','Confirmar inventario no envía avisos al SII.')]:[]),...(ui.recovery?[el('p','Kardex de pérdida original: '+(o.referencia_kardex_id||'—'))]:[]),status);
+ status.textContent='';content.replaceChildren(el('h3',o.numero_interno+' · '+o.estado_nombre),el('p',o.motivo_nombre_snapshot),el('p',o.justificacion),t.wrap,attachments,el('p','Revisión tributaria: '+o.revision_tributaria),...(ui.tax?[el('p','Evaluación de aviso SII: '+(o.evaluacion_aviso_sii||'Sin evaluar')),el('p','Confirmar inventario no envía avisos al SII.')]:[]),...(ui.returns?[el('p','Documento de origen: '+(o.referencia_folio||'—')),el('p','Kardex original: '+(o.referencia_kardex_id||'—')),el('p','Confirmar inventario no emite DTE.')]:[]),...(ui.recovery?[el('p','Kardex de pérdida original: '+(o.referencia_kardex_id||'—'))]:[]),status);
  let busy=false;const token=uuid();d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
  const add=(label,action)=>{if(!can('inventario.operaciones.'+action))return;const b=btn(label,async()=>{if(busy)return;busy=true;let decision;try{decision=await confirmAction(action);if(decision===null||!d.open)return;const v={version:Number(o.version)};if(action==='confirmar')v.token_confirmacion=token;else v.motivo=decision;close.disabled=true;for(const c of foot.querySelectorAll('button'))c.disabled=true;await api()[ui.action](id,action,v);d.close();void reload();if(action!=='anular')void generalDetail(id,reload,ui);}catch(e){error(status,e);}finally{busy=false;close.disabled=false;for(const c of foot.querySelectorAll('button'))c.disabled=false;}},action==='anular'?'button ghost':'button primary');foot.append(b);};
  if(o.estado_codigo==='INV_PEND_APROBACION')add('Aprobar','aprobar');if(['INV_PEND_APROBACION','INV_APROBADA'].includes(o.estado_codigo))add('Anular','anular');if(o.estado_codigo==='INV_APROBADA')add(ui.confirmLabel||(ui.title==='Merma'?'Confirmar merma':'Confirmar ajuste'),'confirmar');
@@ -224,6 +225,30 @@ function pickLossOrigin(){
    try{const x=await api().lossRecoveryOrigin(m.id);if(!d.open)return;chosen=x;d.close();}catch(e){if(d.open)error(status,e);}finally{busy=false;}
   },{kind:'ver'})));
  });
+}
+function pickReturnOrigin(code){
+ return new Promise(resolve=>{
+  const {d,content,foot}=modal('Buscar documento de origen'),host=el('div'),status=el('p',null,'hd-doc-status');
+  let chosen=null,busy=false;content.append(el('p','Seleccione el movimiento de origen. El backend comprobará su referencia y saldo.'),host,status);
+  d.addEventListener('close',()=>resolve(chosen),{once:true});foot.append(btn('Cerrar',()=>d.close()));
+  paged(host,['Kardex','Folio','SKU','Producto','Bodega','Cantidad original','Acciones'],(p,q)=>api().returnOrigins(code,p,q),(b,m)=>row(b,[m.id,m.folio,m.sku,m.producto,m.bodega,num(m.cantidad_original)],window.RutaHDListUI.action('Seleccionar '+m.id,async()=>{
+   if(busy||!d.open)return;busy=true;status.textContent='Validando referencia…';
+   try{const x=await api().returnOrigin(m.id,code);if(!d.open)return;
+    if(!x||Number(x.id)!==Number(m.id)||!Number.isSafeInteger(Number(x.producto_id))||Number(x.producto_id)<=0||!Number.isSafeInteger(Number(x.bodega_id))||Number(x.bodega_id)<=0||!/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,8})?$/.test(String(x.saldo_solicitable))||!Number(x.saldo_solicitable))throw Error('Referencia o saldo no disponible.');
+    chosen=x;d.close();
+   }catch(e){if(d.open)error(status,e);}finally{busy=false;}
+  },{kind:'ver'})));
+ });
+}
+async function inventoryReturns(root){
+ const loading=el('p','Cargando devoluciones…','hd-doc-status');root.replaceChildren(loading);
+ try{
+  const cap=await api().returnCapabilities();if(!loading.isConnected)return;
+  if(cap.habilitado!==true||!can('inventario.operaciones.ver')){loading.textContent='Módulo no disponible.';return;}
+  const labels={601:'Entrada a costo histórico (601)',602:'Salida a costo específico (602)',605:'Salida a CPP vigente (605)',606:'Entrada a costo histórico (606)'};
+  const motives=[...new Set((Array.isArray(cap.motivos)?cap.motivos:[]).map(Number))].filter(code=>Object.hasOwn(labels,code)).map(code=>[code,labels[code]]);
+  generalAdjustments(root,{title:'Devolución de inventario',createTitle:'Nueva devolución',newLabel:'+ Nueva devolución',confirmLabel:'Confirmar devolución',motives,returns:true,list:'inventoryReturns',detail:'inventoryReturn',preview:'returnPreview',create:'returnCreate',attachment:'returnAttachment',action:'returnAction'});
+ }catch(e){if(loading.isConnected)error(loading,e);}
 }
 async function lossRecoveries(root){
  const loading=el('p','Cargando recuperaciones…','hd-doc-status');root.replaceChildren(loading);
@@ -588,5 +613,5 @@ async function reservationDetail(id,reload=()=>{}){
  }catch(e){if(d.open)error(status,e);}
  finally{if(d.open)content.setAttribute('aria-busy','false');}
 }
-window.RutaHDInventarioV104=Object.freeze({catalogs,adjustments,generalAdjustments,transfers,counts,reservations,mermas,specialLosses,lossRecoveries});
+window.RutaHDInventarioV104=Object.freeze({catalogs,adjustments,generalAdjustments,transfers,counts,reservations,mermas,specialLosses,lossRecoveries,inventoryReturns});
 })();
