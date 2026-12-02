@@ -237,6 +237,7 @@
          proveedor_id:supplierId,productos:nuevos.map(p=>Number(p.id))
        });
        if(!dialog.open||Number(selectedProvider?.id)!==supplierId)return;
+       const presentaciones=new Map((result?.costos||[]).map(p=>[Number(p.producto_id),p.presentaciones_compra||[]]));
        const costos=new Map((result?.costos||[]).map(p=>[
          Number(p.producto_id),p.costo_unitario_neto
        ]));
@@ -250,7 +251,7 @@
          if(!valido)pendientes++;
          lines.set(Number(p.id),{producto_id:Number(p.id),
            sku:p.sku||'',nombre:p.nombre||'',cantidad:'1.000',
-           costo_unitario_neto:valido?String(costo):''});
+           costo_unitario_neto:valido?String(costo):'',presentaciones:result?.unidades_comerciales_habilitadas?presentaciones.get(Number(p.id))||[]:[]});
        }
        drawLines();
        notice.textContent=pendientes
@@ -296,7 +297,10 @@
      for(const d of order.detalles||[]){
        lines.set(Number(d.producto_id),{
          producto_id:Number(d.producto_id),sku:d.sku||'',nombre:d.nombre||'',
-         cantidad:String(d.cantidad),costo_unitario_neto:String(d.costo_unitario_neto)
+         cantidad:String(d.cantidad),costo_unitario_neto:String(d.costo_unitario_neto),
+         historico:d,unidad_comercial:window.RutaHDUnidadesCompra?.snapshot(d,true)||null,
+         presentaciones:order.unidades_comerciales_habilitadas?d.presentaciones_compra||[]:[],
+         habilitada:order.unidades_comerciales_habilitadas===true
        });
      }
    }
@@ -356,20 +360,30 @@
      tableRegion.replaceChildren();
      const tbl=el('table',null,'hd-oc-table catalog-table');
      const header=el('tr');
-     ['SKU / Producto','Cantidad','Costo unitario neto','Subtotal estimado','Acciones']
+     ['SKU / Producto','Cantidad base','Costo neto base','Subtotal estimado','Acciones']
        .forEach(x=>header.append(el('th',x)));
      const th=el('thead');th.append(header);tbl.append(th);
      const tbody=el('tbody');
      let sum=0;
      for(const line of lines.values()){
        const row=el('tr');
-       row.append(el('td',(line.sku?line.sku+' · ':'')+line.nombre));
+       const productTd=el('td',(line.sku?line.sku+' · ':'')+line.nombre);row.append(productTd);
+       if(line.unidad_comercial)productTd.append(el('p','Presentación x '+line.unidad_comercial.factor+' · '+line.unidad_comercial.cantidad_documentada_comercial+' solicitadas','hd-doc-help'));
+       if(window.RutaHDUnidadesCompra&&(line.presentaciones?.length||(line.habilitada&&line.historico?.presentacion_compra_id))){
+         productTd.append(btn(line.unidad_comercial?'Editar presentación':'Presentación comercial',async()=>{
+           const x=await window.RutaHDUnidadesCompra.open({items:line.presentaciones,historico:line.historico,actual:line.unidad_comercial,orden:true,nombre:line.nombre});
+           if(!x||!dialog.open)return;
+           line.unidad_comercial=x.unidad_comercial;line.cantidad=x.base.cantidad_documentada;line.costo_unitario_neto=x.base.costo_unitario_neto;drawLines();
+         },'ghost'));
+         if(line.unidad_comercial&&!line.historico?.presentacion_compra_id)productTd.append(btn('Usar unidad base',()=>{line.unidad_comercial=null;drawLines();},'ghost'));
+       }
        const qty=el('input');qty.type='number';qty.min='0.001';qty.max='999999';
        qty.step='0.001';qty.required=true;qty.value=line.cantidad;
        qty.setAttribute('aria-label','Cantidad de '+line.nombre);
        const cost=el('input');cost.type='number';cost.min='0.0001';cost.max='9999999';
        cost.step='0.0001';cost.required=true;cost.value=line.costo_unitario_neto;
        cost.setAttribute('aria-label','Costo neto de '+line.nombre);
+       qty.readOnly=cost.readOnly=!!line.unidad_comercial;
        const est=el('span',null,'hd-oc-line-money');
        const recalc=()=>{
          line.cantidad=qty.value;line.costo_unitario_neto=cost.value;
@@ -403,7 +417,8 @@
      if(!form.reportValidity())return;
      const detalles=[...lines.values()].map(p=>({
        producto_id:p.producto_id,cantidad:p.cantidad,
-       costo_unitario_neto:p.costo_unitario_neto
+       costo_unitario_neto:p.costo_unitario_neto,
+       ...(p.unidad_comercial?{unidad_comercial:p.unidad_comercial}:{})
      }));
      if(detalles.some(p=>!(Number(p.cantidad)>0)||!(Number(p.costo_unitario_neto)>0))){
        notice.textContent='Ingresa cantidad y costo neto positivo en cada línea.';return;
