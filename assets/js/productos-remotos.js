@@ -29,6 +29,14 @@
   };
   let root=null,selectedPage=1,query='',busy=false,cache={},result=null,notifier=null,filters={};
   let sort={key:'',direction:'asc'};
+  let catalogoImpuestos=null;
+  function impuestoTexto(t){
+    const valor=t.valor_referencia==null?'':Number(t.valor_referencia).toLocaleString('es-CL',{maximumFractionDigits:6});
+    if(t.calculo==='UTM_VARIABLE')return 'Base '+valor+' '+(t.unidad_referencia==='UTM_1000M3'?'UTM/1000 m³':'UTM/m³')+' · variable';
+    if(t.calculo==='TOTAL_IVA')return 'Retención total IVA';
+    if(t.calculo==='PORCENTAJE')return valor+'% · referencial';
+    return 'Según documento';
+  }
   const FILTER_MAP=Object.fromEntries(ATTRS.map(([field,catalog,label,depends])=>[
     field,{catalog,label,depends,column:field.replace(/Id$/,'').replace(/[A-Z]/g,x=>'_'+x.toLowerCase())+'_id'}
   ]));
@@ -217,6 +225,7 @@
     if(!canManage())return;
     const data=await api().products(selectedPage,query,filters,sort);
     if(!Array.isArray(data?.data))throw new Error('Respuesta paginada inesperada');
+    catalogoImpuestos=data.impuestosConfigurables===true&&Array.isArray(data.catalogoImpuestos)?data.catalogoImpuestos:null;
     result.replaceChildren();
     const advancedKeys=Object.keys(filters).filter(key=>filters[key]!==''&&filters[key]!=null);
     const serverFiltering=data.filtros_aplicados===true;
@@ -268,6 +277,7 @@
         (sort.direction==='asc'?'ascending':'descending'):'none');
       th.append(trigger);head.append(th);
     }
+    if(catalogoImpuestos!==null)head.append(el('th','','Impuestos adicionales'));
     head.append(el('th','table-actions-head','Acciones'));
     table.append(add(el('thead'),head));
     const body=el('tbody');
@@ -317,6 +327,12 @@
         async active=>{await api().updateProduct(prod.id,{activo:active});await loadProducts();});
       stateCell.append(toggle||el('span','',prod.activo?'Activo':'Inactivo'));
       row.append(stateCell);
+       if(catalogoImpuestos!==null){
+         const taxCell=el('td','product-badges-cell');
+         (prod.impuestos||[]).forEach(t=>taxCell.append(badge(t.nombre,impuestoTexto(t)+(Number(t.activo)===0?' · inactivo':''),'price')));
+         if(!taxCell.children.length)taxCell.append(el('span','product-empty-label','Sin adicionales'));
+         row.append(taxCell);
+       }
       const actions=el('td','catalog-actions product-index-actions');
       const view=indexedAction('Ver',()=>guarded(()=>detailProduct(prod.id)),'ver');
       view.dataset.tip='Consultar ficha de '+prod.nombre;
@@ -435,6 +451,14 @@
     item(summary,'IVA',producto.presentacion?.tasaIva!=null?producto.presentacion.tasaIva+' %':'—');
     item(summary,'Existencia física total',stockQuantity(producto.existencias?.totales?.cantidad_fisica));
     info.append(summary);content.append(info);
+    if(producto.impuestosConfigurables===true){
+      const section=el('section','product-detail-section');section.append(el('h3','','Impuestos adicionales y regímenes'));
+      const taxes=el('dl','product-detail-fields');
+      for(const tax of producto.impuestos||[])item(taxes,'SII '+tax.codigo_sii+' · '+tax.nombre,impuestoTexto(tax)+(Number(tax.activo)===0?' · inactivo':''));
+      if(!taxes.children.length)section.append(el('p','product-detail-empty','Sin impuestos adicionales asignados.'));
+      else section.append(taxes);
+      content.append(section);
+    }
     const classification=el('section','product-detail-section');
     classification.append(el('h3','','Clasificación del producto'));
     const taxonomy=el('dl','product-detail-taxonomy');
@@ -643,6 +667,34 @@
       'Solo lectura · Se actualizará con las recepciones de mercadería.');
     average.parentElement.append(averageNote);
     form.append(costFields);
+    const taxesCatalog=producto? (producto.impuestosConfigurables===true&&Array.isArray(producto.catalogoImpuestos)?producto.catalogoImpuestos:null):catalogoImpuestos;
+    const taxesSelected=new Set((producto?.impuestos||[]).map(t=>String(t.id)));
+    if(taxesCatalog!==null){
+      form.append(el('h3','product-editor-section','Impuestos adicionales y regímenes'));
+      const taxBox=el('div','product-editor-wide');
+      taxBox.append(el('p','catalog-footnote','Asigna conceptos aplicables al producto. No cambian el IVA, precios ni costos automáticamente.'));
+      const searchTax=el('input');searchTax.type='search';searchTax.placeholder='Buscar impuesto o código SII';searchTax.setAttribute('aria-label','Buscar impuesto');
+      const taxList=el('div','product-cost-fields');taxList.style.maxHeight='240px';taxList.style.overflowY='auto';
+      const catalog=taxesCatalog.filter(t=>Number(t.asignable_producto)===1);
+      for(const old of producto?.impuestos||[])if(!catalog.some(t=>String(t.id)===String(old.id)))catalog.push(old);
+      const renderTaxes=()=>{
+        taxList.replaceChildren();const q=searchTax.value.trim().toLocaleLowerCase('es-CL');
+        for(const tax of catalog){
+          if(q&&!String(tax.codigo_sii+' '+tax.nombre).toLocaleLowerCase('es-CL').includes(q))continue;
+          const label=el('label','field');const check=el('input');check.type='checkbox';check.checked=taxesSelected.has(String(tax.id));
+          check.addEventListener('change',()=>{
+            if(check.checked){
+              if(tax.grupo_excluyente)for(const other of catalog)if(other.grupo_excluyente===tax.grupo_excluyente)taxesSelected.delete(String(other.id));
+              taxesSelected.add(String(tax.id));
+            }else taxesSelected.delete(String(tax.id));
+            renderTaxes();
+          });
+          const text=el('span','','SII '+tax.codigo_sii+' · '+tax.nombre+' · '+impuestoTexto(tax));
+          label.title=tax.observacion||'';label.append(check,text);taxList.append(label);
+        }
+      };
+      searchTax.addEventListener('input',renderTaxes);taxBox.append(searchTax,taxList);form.append(taxBox);renderTaxes();
+    }
     form.appendChild(el('h3','product-editor-section','Precios'));
     if(compatibility)form.appendChild(el('p','hd-filter-warning product-editor-wide',
       'Las listas de precios aún no están disponibles. Puedes continuar con el precio general de presentación.'));
@@ -896,6 +948,7 @@
         },
         costoNeto:cost.value,
         stockMinimo:stockMinimo.value,
+         ...(taxesCatalog!==null?{impuestoIds:[...taxesSelected].map(Number)}:{}),
         precios:prices.filter(item=>item.row.isConnected&&item.list.id!==null).map(item=>({
           listaPrecioId:Number(item.list.id),
           activo:item.list.es_base?true:item.active.checked,
