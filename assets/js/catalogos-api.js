@@ -635,6 +635,7 @@
       if(filters.buscar)query.set('buscar',String(filters.buscar).slice(0,120));
       return send('/proveedores-productos?'+query.toString());
     },
+    getProductSupplier: identificador => send('/proveedores-productos/'+id(identificador)),
     createProductSupplier: data => send('/proveedores-productos','POST',data),
     createProductSuppliersBatch: data => send('/proveedores-productos/lote','POST',data),
     updateProductSupplier: (identificador,data) => send('/proveedores-productos/'+id(identificador),'PUT',data),
