@@ -56,6 +56,7 @@
     const message=e('p','Cargando proveedores y productos…','supplier-status');
     box.append(message);
     try{
+      if(record&&api().getProductSupplier)record=await api().getProductSupplier(record.id);
       const [suppliers,products]=await Promise.all([
         fixedSupplier?Promise.resolve({data:[fixedSupplier]}):api().resources('proveedores',1,'',100),
         api().buscarProductos({page:1})
@@ -115,9 +116,31 @@
       const supplierCode=field('text',record?.codigo_proveedor_producto||'',80);
       const cost=field('number',record?.costo_proveedor??'',40);
       cost.min='0';cost.step='0.0001';cost.placeholder='Costo neto CLP';
-      const active=field('checkbox');active.checked=record?.activo!==false;
+      const active=field('checkbox');active.checked=!record||Boolean(Number(record.activo));
       form.append(labeled('Código de producto según proveedor',supplierCode),
         labeled('Costo neto acordado (CLP)',cost),labeled('Relación activa',active));
+      const presentaciones=[];
+      const administrar=record?.presentacionesConfigurables===true&&Array.isArray(record.catalogoPresentaciones);
+      if(administrar){
+        const panel=e('section',null,'supplier-dialog-wide');panel.append(e('h3','Presentaciones de compra'),e('p','Selecciona las presentaciones comercializadas. Puedes marcar una como preferente y asignar su código.','supplier-readonly'));
+        const current=new Map((record.presentacionesCompra||[]).filter(p=>Number(p.activo)===1).map(p=>[String(p.presentacion_id),p]));
+        for(const p of record.catalogoPresentaciones){
+          const prev=current.get(String(p.id));if(!Number(p.activo)&&!prev)continue;
+          const row=e('div',null,'supplier-dialog-form');
+          const check=field('checkbox');check.checked=!!prev;
+          const code=field('text',prev?.codigo_comercial||'',80);
+          const pref=field('radio');pref.name='preferenciaPresentacion';pref.checked=Number(prev?.preferente)===1;
+          const factor=String(p.unidades_por_envase).replace(/(\.[0-9]*?)0+$/,'$1').replace(/\.$/,'');
+          const update=()=>{code.disabled=!check.checked||!active.checked;pref.disabled=code.disabled;if(!check.checked)pref.checked=false;};
+          check.addEventListener('change',update);active.addEventListener('change',()=>{check.disabled=!active.checked;update();});
+          check.disabled=!active.checked;update();
+          row.append(labeled(p.nombre+' × '+factor,check),labeled('Código comercial',code),labeled('Preferente',pref));
+          presentaciones.push({id:p.id,check,code,pref});panel.append(row);
+        }
+        const clear=button('Quitar preferencia',()=>presentaciones.forEach(p=>p.pref.checked=false));panel.append(clear);
+        if(!presentaciones.length)panel.append(e('p','No hay presentaciones activas. Configúralas en Productos.','supplier-readonly'));
+        form.append(panel);
+      }
       if(record){
         form.append(e('p','Última recepción: '+(record.ultima_recepcion_id??'Sin recepción')+
           ' · '+(record.fecha_ultima_recepcion||'Fecha pendiente'),
@@ -137,6 +160,7 @@
           activo:active.checked
         };
         if(!record){data.proveedor_id=Number(provider.value);data.producto_id=Number(product.value);}
+        if(administrar&&active.checked)data.presentacionesCompra=presentaciones.filter(p=>p.check.checked).map(p=>({presentacion_id:Number(p.id),codigo_comercial:p.code.value.trim()||null,preferente:p.pref.checked}));
         save.disabled=true;status.textContent='Guardando cambios…';
         try{
           if(record)await api().updateProductSupplier(record.id,data);
@@ -506,7 +530,7 @@
         }else{
           const table=e('table',null,'catalog-table supplier-mix-table');
           const head=e('tr');
-          ['SKU / producto','Código del proveedor','Costo neto','Códigos de compra','Estado','Acciones']
+          ['SKU / producto','Código del proveedor','Costo neto',...(result.presentacionesConfigurables===true?['Presentaciones']:[]),'Códigos de compra','Estado','Acciones']
             .forEach(label=>head.append(e('th',label)));
           const thead=e('thead');thead.append(head);table.append(thead);
           const body=e('tbody');
@@ -514,6 +538,12 @@
             const tr=e('tr');
             tr.append(e('td',(item.codigo_producto||'—')+' · '+item.producto),
               e('td',item.codigo_proveedor_producto||'—'),e('td',money(item.costo_proveedor)));
+            if(result.presentacionesConfigurables===true){
+              const cell=e('td',null,'supplier-codes-summary');
+              const items=(item.presentacionesCompra||[]).filter(p=>Number(p.activo)===1);
+              for(const p of items)cell.append(e('div',p.nombre+(Number(p.preferente)===1?' · Preferente':'')+(p.codigo_comercial?' · '+p.codigo_comercial:'')));
+              if(!items.length)cell.textContent='Sin presentaciones asignadas';tr.append(cell);
+            }
             tr.append(e('td','Consulta desde Acciones','supplier-codes-summary'));
             const stateCell=e('td',null,'catalog-status-cell');
             const switchControl=window.RutaHDListUI?.statusSwitch(
