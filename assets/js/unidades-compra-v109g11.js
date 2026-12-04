@@ -28,8 +28,29 @@ function snapshot(row,orden=false){
  normalizar(out,orden);
  return out;
 }
+// Sugerencia de una presentación, con costo exacto derivado del costo base.
+// No altera la línea hasta que el operador confirma la selección.
+function sugerir(items,costoBase){
+ const p=(items||[]).find(x=>x.preferente===true||Number(x.preferente)===1);
+ if(!p)return null;
+ const factor=trim(p.factor);
+ const unit={presentacion_id:String(p.id),factor,cantidad_documentada_comercial:'1',costo_comercial:''};
+ try{
+   const f=exacto(factor,12,3),c=exacto(trim(costoBase),7,4);
+   if(f<=0n||c<=0n||c*f%1000n)return {unidad_comercial:unit,base:null};
+   unit.costo_comercial=fmt(c*f/1000n,4);
+   return {unidad_comercial:unit,base:normalizar(unit,true)};
+ }catch{return {unidad_comercial:unit,base:null};}
+}
+// Copia el dato documental de OC, nunca deduce un conteo físico.
+function precargarRecepcion(row,todo=false){
+ const unit=snapshot(row,true);
+ if(!unit)return null;
+ const out={...unit,cantidad_recibida_comercial:todo?unit.cantidad_documentada_comercial:'0'};
+ return {unidad_comercial:out,base:normalizar(out,false)};
+}
 function opciones(items,historico){
- const out=(items||[]).filter(x=>x?.id&&x?.factor&&x?.nombre).map(x=>({id:String(x.id),factor:trim(x.factor),nombre:String(x.nombre)}));
+ const out=(items||[]).filter(x=>x?.id&&x?.factor&&x?.nombre).map(x=>({id:String(x.id),factor:trim(x.factor),nombre:String(x.nombre),codigo_comercial:x.codigo_comercial??null,preferente:x.preferente===true||Number(x.preferente)===1}));
  if(historico?.presentacion_compra_id){
    const id=String(historico.presentacion_compra_id);
    const old={id,factor:trim(historico.factor_compra_snapshot),nombre:String(historico.nombre_presentacion_compra_snapshot)+' (documento)'};
@@ -50,7 +71,7 @@ function open({items=[],historico=null,actual=null,orden=false,nombre=''}) {
    form.append(title,make('p',nombre||'Producto'));
    const field=(text,input)=>{const l=make('label',text);Object.assign(l.style,{display:'grid',gap:'5px',fontWeight:'600',fontSize:'13px'});Object.assign(input.style,{width:'100%',padding:'9px',border:'1px solid #d6c9e4',borderRadius:'8px',boxSizing:'border-box',background:'#fff',color:'#31263a'});l.append(input);return l;};
    const select=make('select');
-   for(const [i,p] of choices.entries()){const o=make('option',p.nombre+' · '+p.factor+' unidades base');o.value=String(i);select.append(o);}
+   for(const [i,p] of choices.entries()){const o=make('option',p.nombre+' · '+p.factor+' unidades base'+(p.preferente?' · Preferente':'')+(p.codigo_comercial?' · '+p.codigo_comercial:''));o.value=String(i);select.append(o);}
    if(actual){const i=choices.findIndex(p=>p.id===String(actual.presentacion_id)&&p.factor===trim(actual.factor));if(i>=0)select.value=String(i);}
    const input=(step,value)=>{const x=make('input');x.type='number';x.min='0';x.step=step;x.required=true;x.value=value??'';return x;};
    const qty=input('0.001',actual?.cantidad_documentada_comercial),rec=input('0.001',actual?.cantidad_recibida_comercial??'0'),cost=input('0.0001',actual?.costo_comercial);
@@ -78,5 +99,5 @@ function open({items=[],historico=null,actual=null,orden=false,nombre=''}) {
    d.append(form);document.body.append(d);d.addEventListener('close',()=>{d.remove();resolve(result);},{once:true});d.showModal();update();
  });
 }
-g.RutaHDUnidadesCompra=Object.freeze({normalizar,snapshot,opciones,open});
+g.RutaHDUnidadesCompra=Object.freeze({normalizar,snapshot,opciones,open,sugerir,precargarRecepcion});
 })(window);
