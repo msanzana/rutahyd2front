@@ -700,7 +700,10 @@
         rows.append(card);
       };
       (producto?.presentacionesComerciales||[]).filter(p=>Number(p.id)!==Number(producto?.presentacion?.id)).forEach(addPresentation);
-      panel.append(rows,button('Nueva presentación',()=>addPresentation(),'button ghost'));form.append(panel);
+      const addButton=button('Nueva presentación',()=>addPresentation(),'button ghost');
+      const inactiveNote=el('p','catalog-footnote','Activa el producto para editar sus presentaciones. Si lo desactivas, se conservarán las presentaciones previamente guardadas.');
+      const updateAvailability=()=>{rows.querySelectorAll('input,button').forEach(c=>c.disabled=!activo.checked);addButton.disabled=!activo.checked;inactiveNote.hidden=activo.checked;};
+      activo.addEventListener('change',updateAvailability);panel.append(inactiveNote,rows,addButton);form.append(panel);updateAvailability();
     }
     const taxesCatalog=producto? (producto.impuestosConfigurables===true&&Array.isArray(producto.catalogoImpuestos)?producto.catalogoImpuestos:null):catalogoImpuestos;
     const taxesSelected=new Set((producto?.impuestos||[]).map(t=>String(t.id)));
@@ -984,7 +987,7 @@
         costoNeto:cost.value,
         stockMinimo:stockMinimo.value,
          ...(taxesCatalog!==null?{impuestoIds:[...taxesSelected].map(Number)}:{}),
-         ...(administrarPresentaciones?{presentacionesComerciales:filasPresentacion.filter(p=>p.card.isConnected).map(p=>({...(p.id?{id:Number(p.id)}:{}),nombre:p.name.value.trim(),factor:p.factor.value,activo:p.checked.checked}))}:{}),
+         ...(administrarPresentaciones&&activo.checked?{presentacionesComerciales:filasPresentacion.filter(p=>p.card.isConnected).map(p=>({...(p.id?{id:Number(p.id)}:{}),nombre:p.name.value.trim(),factor:p.factor.value,activo:p.checked.checked}))}:{}),
         precios:prices.filter(item=>item.row.isConnected&&item.list.id!==null).map(item=>({
           listaPrecioId:Number(item.list.id),
           activo:item.list.es_base?true:item.active.checked,
