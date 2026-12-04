@@ -369,9 +369,11 @@
        const row=el('tr');
        const productTd=el('td',(line.sku?line.sku+' · ':'')+line.nombre);row.append(productTd);
        if(line.unidad_comercial)productTd.append(el('p','Presentación x '+line.unidad_comercial.factor+' · '+line.unidad_comercial.cantidad_documentada_comercial+' solicitadas','hd-doc-help'));
+       const preferida=line.presentaciones?.find(p=>p.preferente===true||Number(p.preferente)===1);
+       if(!line.unidad_comercial&&preferida)productTd.append(el('p','Sugerida: '+preferida.nombre+(preferida.codigo_comercial?' · '+preferida.codigo_comercial:''),'hd-doc-help'));
        if(window.RutaHDUnidadesCompra&&(line.presentaciones?.length||(line.habilitada&&line.historico?.presentacion_compra_id))){
          productTd.append(btn(line.unidad_comercial?'Editar presentación':'Presentación comercial',async()=>{
-           const x=await window.RutaHDUnidadesCompra.open({items:line.presentaciones,historico:line.historico,actual:line.unidad_comercial,orden:true,nombre:line.nombre});
+           const x=await window.RutaHDUnidadesCompra.open({items:line.presentaciones,historico:line.historico,actual:line.unidad_comercial||(!line.historico?window.RutaHDUnidadesCompra.sugerir(line.presentaciones,line.costo_unitario_neto)?.unidad_comercial:null),orden:true,nombre:line.nombre});
            if(!x||!dialog.open)return;
            line.unidad_comercial=x.unidad_comercial;line.cantidad=x.base.cantidad_documentada;line.costo_unitario_neto=x.base.costo_unitario_neto;drawLines();
          },'ghost'));
