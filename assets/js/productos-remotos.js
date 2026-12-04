@@ -29,7 +29,8 @@
   };
   let root=null,selectedPage=1,query='',busy=false,cache={},result=null,notifier=null,filters={};
   let sort={key:'',direction:'asc'};
-  let catalogoImpuestos=null;
+  let catalogoImpuestos=null,presentacionesConfigurables=false;
+  const factorTexto=value=>String(value??'').replace(/(\.[0-9]*?)0+$/,'$1').replace(/\.$/,'');
   function impuestoTexto(t){
     const valor=t.valor_referencia==null?'':Number(t.valor_referencia).toLocaleString('es-CL',{maximumFractionDigits:6});
     if(t.calculo==='UTM_VARIABLE')return 'Base '+valor+' '+(t.unidad_referencia==='UTM_1000M3'?'UTM/1000 m³':'UTM/m³')+' · variable';
@@ -225,6 +226,7 @@
     if(!canManage())return;
     const data=await api().products(selectedPage,query,filters,sort);
     if(!Array.isArray(data?.data))throw new Error('Respuesta paginada inesperada');
+    presentacionesConfigurables=data.presentacionesConfigurables===true;
     catalogoImpuestos=data.impuestosConfigurables===true&&Array.isArray(data.catalogoImpuestos)?data.catalogoImpuestos:null;
     result.replaceChildren();
     const advancedKeys=Object.keys(filters).filter(key=>filters[key]!==''&&filters[key]!=null);
@@ -327,6 +329,10 @@
         async active=>{await api().updateProduct(prod.id,{activo:active});await loadProducts();});
       stateCell.append(toggle||el('span','',prod.activo?'Activo':'Inactivo'));
       row.append(stateCell);
+       if(presentacionesConfigurables){
+         const names=(prod.presentacionesComerciales||[]).filter(p=>p.activo).map(p=>p.nombre+' × '+factorTexto(p.factor));
+         if(names.length)row.children[1].append(el('small','product-empty-label',names.join(' · ')));
+       }
        if(catalogoImpuestos!==null){
          const taxCell=el('td','product-badges-cell');
          (prod.impuestos||[]).forEach(t=>taxCell.append(badge(t.nombre,impuestoTexto(t)+(Number(t.activo)===0?' · inactivo':''),'price')));
@@ -451,6 +457,13 @@
     item(summary,'IVA',producto.presentacion?.tasaIva!=null?producto.presentacion.tasaIva+' %':'—');
     item(summary,'Existencia física total',stockQuantity(producto.existencias?.totales?.cantidad_fisica));
     info.append(summary);content.append(info);
+    if(producto.presentacionesConfigurables===true){
+      const section=el('section','product-detail-section');section.append(el('h3','','Presentaciones comerciales'));
+      const list=el('dl','product-detail-fields');
+      for(const p of producto.presentacionesComerciales||[])item(list,p.nombre,factorTexto(p.factor)+' unidades base'+(Number(p.id)===Number(producto.presentacion?.id)?' · Principal':'')+(!p.activo?' · Inactiva':''));
+      if(!list.children.length)section.append(el('p','product-detail-empty','Sin presentaciones.'));else section.append(list);
+      content.append(section);
+    }
     if(producto.impuestosConfigurables===true){
       const section=el('section','product-detail-section');section.append(el('h3','','Impuestos adicionales y regímenes'));
       const taxes=el('dl','product-detail-fields');
@@ -667,6 +680,28 @@
       'Solo lectura · Se actualizará con las recepciones de mercadería.');
     average.parentElement.append(averageNote);
     form.append(costFields);
+    const administrarPresentaciones=producto?producto.presentacionesConfigurables===true:presentacionesConfigurables;
+    const filasPresentacion=[];
+    if(administrarPresentaciones){
+      if(producto){units.readOnly=true;units.title='Factor de presentación principal protegido.';}
+      form.append(el('h3','product-editor-section','Presentaciones comerciales'));
+      const panel=el('div','product-editor-wide');
+      panel.append(el('p','catalog-footnote','Agrega cajas, packs u otras presentaciones. Los nombres y factores guardados se conservan; si cambian, crea otra presentación. La unidad principal se protege.'));
+      const rows=el('div','product-cost-fields');
+      const addPresentation=(p={})=>{
+        const card=el('div','field product-editor-wide');const fields=el('div','product-cost-fields');
+        const name=inputField('Presentación','text',fields,p.nombre||'',{required:true,maxLength:150});
+        const factor=inputField('Unidades base','number',fields,factorTexto(p.factor||'1'),{required:true,min:0.001,max:999999999999.999,step:0.001});
+        const checked=el('input');checked.type='checkbox';checked.checked=p.activo!==false;
+        const wrap=el('label','product-active-toggle');wrap.append(checked,el('span','','Activa'));
+        if(p.id){name.readOnly=true;factor.readOnly=true;}
+        const row={id:p.id,name,factor,checked,card};filasPresentacion.push(row);
+        card.append(fields,wrap);if(!p.id)card.append(button('Quitar',()=>card.remove(),'button ghost'));
+        rows.append(card);
+      };
+      (producto?.presentacionesComerciales||[]).filter(p=>Number(p.id)!==Number(producto?.presentacion?.id)).forEach(addPresentation);
+      panel.append(rows,button('Nueva presentación',()=>addPresentation(),'button ghost'));form.append(panel);
+    }
     const taxesCatalog=producto? (producto.impuestosConfigurables===true&&Array.isArray(producto.catalogoImpuestos)?producto.catalogoImpuestos:null):catalogoImpuestos;
     const taxesSelected=new Set((producto?.impuestos||[]).map(t=>String(t.id)));
     if(taxesCatalog!==null){
@@ -949,6 +984,7 @@
         costoNeto:cost.value,
         stockMinimo:stockMinimo.value,
          ...(taxesCatalog!==null?{impuestoIds:[...taxesSelected].map(Number)}:{}),
+         ...(administrarPresentaciones?{presentacionesComerciales:filasPresentacion.filter(p=>p.card.isConnected).map(p=>({...(p.id?{id:Number(p.id)}:{}),nombre:p.name.value.trim(),factor:p.factor.value,activo:p.checked.checked}))}:{}),
         precios:prices.filter(item=>item.row.isConnected&&item.list.id!==null).map(item=>({
           listaPrecioId:Number(item.list.id),
           activo:item.list.es_base?true:item.active.checked,
