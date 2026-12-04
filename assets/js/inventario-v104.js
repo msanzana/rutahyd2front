@@ -279,7 +279,7 @@ function transfers(root){
  async function load(p=page){
   const ticket=++seq;page=p;status.textContent='Cargando…';try{
    const x=await api().transfers(page,term,filters);if(ticket!==seq||!section.isConnected)return;
-   ready=x.escrituras_habilitadas===true;create.hidden=!(ready&&can('inventario.operaciones.gestionar'));t.b.replaceChildren();
+   ready=x.escrituras_habilitadas===true;create.hidden=!((x.creacion_habilitada??ready)&&can('inventario.operaciones.gestionar'));t.b.replaceChildren();
    for(const m of x.data||[])row(t.b,[m.numero_interno,m.bodega_origen,m.bodega_destino,m.modalidad==='INMEDIATO'?'Inmediato':'Despacho y recepción',m.creado_en,label(m)],window.RutaHDListUI.action('Ver '+m.numero_interno,()=>transferDetail(m.id,load,ready),{kind:'ver'}));
    if(!(x.data||[]).length)empty(t.b,7,'Sin registros para esta búsqueda.');
    status.textContent='';const o={page:x.current_page||page,pages:x.last_page||1,total:x.total||0,autoTop:false,onPage:n=>{void load(n);section.scrollIntoView({block:'start'});}};
@@ -305,14 +305,28 @@ function transferForm(existing,reload){
   try{const x=receiving?await api().transferReceiptCreate(t.id,payload):await api().transferCreate(payload);d.close();void reload();void transferDetail(receiving?t.id:x.id,reload,true);}catch(e){error(status,e);status.append(document.createTextNode(' Puede reintentar el mismo guardado o cerrar y revisar el listado.'));}finally{busy=false;if(d.open){close.disabled=false;back.disabled=false;save.disabled=false;}}
  },'button primary');save.disabled=!receiving;content.append(grid,el('h3','Productos'));if(!receiving)content.append(find);else content.append(el('p','Deje vacías las cantidades que no recibirá en esta operación.'));content.append(items.wrap,field('Justificación obligatoria',just),status);foot.append(back,save);redraw();
  d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
- if(!receiving)void(async()=>{try{const x=await api().transferWarehouses();if(!d.open)return;for(const b of x.bodegas||[]){from.append(opt(b.id,b.nombre));to.append(opt(b.id,b.nombre));}save.disabled=(x.bodegas||[]).length<2;}catch(e){error(status,e);}})();
+ if(!receiving)void(async()=>{try{
+  const x=await api().transferWarehouses();if(!d.open)return;
+  const locals=x.bodegas||[],remote=x.destinos_intersucursal||[];
+  for(const b of locals)from.append(opt(b.id,b.nombre));
+  function destinations(){
+   const previous=to.value;to.replaceChildren(opt('','Seleccione destino'));
+   for(const b of locals)if(String(b.id)!==from.value)to.append(opt(b.id,b.nombre));
+   for(const b of remote)if(String(b.origen)===from.value){const o=opt(b.destino,b.nombre+' · Sucursal '+b.sucursal);o.dataset.intersucursal='1';to.append(o);}
+   if([...to.options].some(o=>o.value===previous))to.value=previous;
+   modality();
+  }
+  function modality(){const cross=to.selectedOptions[0]?.dataset.intersucursal==='1';if(cross)mode.value='DESPACHO_RECEPCION';mode.disabled=cross;}
+  from.addEventListener('change',destinations);to.addEventListener('change',modality);destinations();
+  save.disabled=locals.length<2&&!remote.length;
+ }catch(e){error(status,e);}})();
 }
 async function transferDetail(id,reload,ready=false){
  const {d,content,foot,close}=modal('Traspaso de inventario'),status=el('p','Cargando…','hd-doc-status');content.append(status);foot.append(btn('Cerrar',()=>d.close()));
  try{const x=await api().transfer(id);if(!d.open)return;const h=x.traspaso,t=table(['SKU','Producto','Solicitada','Despachada','Recibida','Pendiente','CPP despacho']),ops=el('section');
  for(const l of x.detalles||[])row(t.b,[l.sku,l.producto,num(l.cantidad_solicitada),num(l.cantidad_despachada),num(l.cantidad_recibida),num(l.pendiente_recepcion),num(l.costo_cpp_snapshot)]);
  ops.append(el('h3','Operaciones'));let busy=false;const tokens=new Map();d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
- const add=(host,label,action,o,receipt=false)=>{const permission=action==='despachar'?'confirmar':action;if(!ready||x.escrituras_habilitadas!==true||!can('inventario.operaciones.'+permission))return;const b=btn(label,async()=>{if(busy)return;busy=true;try{
+ const add=(host,label,action,o,receipt=false)=>{const permission=action==='despachar'?'confirmar':action;if(!ready||x.escrituras_habilitadas!==true||(receipt?x.puede_recibir===false:x.puede_despachar===false)||!can('inventario.operaciones.'+permission))return;const b=btn(label,async()=>{if(busy)return;busy=true;try{
    const decision=await confirmAction(action==='despachar'?'confirmar':action,receipt?'recepción de traspaso':'traspaso');if(decision===null||!d.open)return;const data={version:Number(o.version)};
    if(['confirmar','despachar'].includes(action)){if(!tokens.has(o.id))tokens.set(o.id,uuid());data.token_confirmacion=tokens.get(o.id);}else data.motivo=decision;
    close.disabled=true;for(const n of d.querySelectorAll('button'))n.disabled=true;
@@ -326,10 +340,10 @@ async function transferDetail(id,reload,ready=false){
   if(['INV_PEND_APROBACION','INV_APROBADA'].includes(o.estado))add(actions,'Anular','anular',o,receipt);
   if(o.estado==='INV_APROBADA')add(actions,receipt?'Confirmar recepción':o.etapa==='DESPACHO'?'Despachar':'Confirmar traspaso',o.etapa==='DESPACHO'?'despachar':'confirmar',o,receipt);
  }
- status.textContent='';content.replaceChildren(el('h3',h.numero_interno+' · '+h.estado_traspaso),el('p',h.bodega_origen+' → '+h.bodega_destino),el('p',h.justificacion),t.wrap,ops,status);
+ status.textContent='';content.replaceChildren(el('h3',h.numero_interno+' · '+h.estado_traspaso),el('p',h.bodega_origen+' → '+h.bodega_destino+(x.rol_sucursal&&x.rol_sucursal!=='LOCAL'?' · '+(x.rol_sucursal==='ORIGEN'?'Sucursal de origen':'Sucursal de destino'):'')),el('p',h.justificacion),t.wrap,ops,status);
  const pdf=btn('Comprobante PDF',async()=>{if(busy)return;pdf.disabled=true;try{const blob=await api().transferPdf(id);if(!d.open)return;const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download='traspaso-'+id+'.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){error(status,e);}finally{pdf.disabled=false;}},'button ghost');foot.append(pdf);
 
- if(ready&&x.escrituras_habilitadas===true&&can('inventario.operaciones.gestionar')&&['DESPACHADO','PARCIAL'].includes(h.estado_traspaso)&&!x.recepcion_activa)foot.append(btn('Nueva recepción',()=>{d.close();transferForm(x,reload);},'button primary'));
+ if(ready&&x.escrituras_habilitadas===true&&x.puede_recibir!==false&&can('inventario.operaciones.gestionar')&&['DESPACHADO','PARCIAL'].includes(h.estado_traspaso)&&!x.recepcion_activa)foot.append(btn('Nueva recepción',()=>{d.close();transferForm(x,reload);},'button primary'));
  }catch(e){error(status,e);}
 }
 function counts(root){
