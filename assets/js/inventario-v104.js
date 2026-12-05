@@ -280,7 +280,7 @@ function transfers(root){
   const ticket=++seq;page=p;status.textContent='Cargando…';try{
    const x=await api().transfers(page,term,filters);if(ticket!==seq||!section.isConnected)return;
    ready=x.escrituras_habilitadas===true;create.hidden=!((x.creacion_habilitada??ready)&&can('inventario.operaciones.gestionar'));t.b.replaceChildren();
-   for(const m of x.data||[])row(t.b,[m.numero_interno,m.bodega_origen,m.bodega_destino,m.modalidad==='INMEDIATO'?'Inmediato':'Despacho y recepción',m.creado_en,label(m)],window.RutaHDListUI.action('Ver '+m.numero_interno,()=>transferDetail(m.id,load,ready),{kind:'ver'}));
+   for(const m of x.data||[])row(t.b,[m.numero_interno,m.bodega_origen,m.bodega_destino,m.alcance_traslado==='EXTERNO'?'Transporte externo':m.modalidad==='INMEDIATO'?'Inmediato':'Despacho y recepción',m.creado_en,label(m)],window.RutaHDListUI.action('Ver '+m.numero_interno,()=>transferDetail(m.id,load,ready),{kind:'ver'}));
    if(!(x.data||[]).length)empty(t.b,7,'Sin registros para esta búsqueda.');
    status.textContent='';const o={page:x.current_page||page,pages:x.last_page||1,total:x.total||0,autoTop:false,onPage:n=>{void load(n);section.scrollIntoView({block:'start'});}};
    window.RutaHDListUI.renderPager(top,o);window.RutaHDListUI.renderPager(bottom,o);
@@ -290,10 +290,19 @@ function transfers(root){
  void load();void(async()=>{try{const x=await api().transferWarehouses();if(!section.isConnected)return;for(const b of x.bodegas||[]){from.append(opt(b.id,b.nombre));to.append(opt(b.id,b.nombre));}}catch(e){if(section.isConnected)error(status,e);}})();
 }
 function transferForm(existing,reload){
- const receiving=!!existing,t=existing?.traspaso,{d,content,foot,close}=modal(receiving?'Nueva recepción de traspaso':'Nuevo traspaso'),status=el('p',null,'hd-doc-status'),code=input(),from=el('select'),to=el('select'),mode=el('select'),just=el('textarea'),grid=el('div',null,'hd-doc-filter'),items=table(['SKU','Producto','Cantidad','Acciones']),entries=new Map();
- let busy=false,submitted=false;const token=uuid();code.value='Automático';code.disabled=true;just.rows=3;just.maxLength=4000;mode.append(opt('INMEDIATO','Inmediato'),opt('DESPACHO_RECEPCION','Despacho y recepción'));from.append(opt('','Seleccione origen'));to.append(opt('','Seleccione destino'));
- function redraw(){items.b.replaceChildren();for(const [id,e] of entries){const tr=el('tr'),qty=e.qty;tr.append(el('td',e.sku),el('td',e.nombre));const c=el('td');c.append(qty);tr.append(c);const a=el('td');a.append(window.RutaHDListUI.action('Quitar '+e.sku,()=>{if(!submitted){entries.delete(id);redraw();}},{kind:'eliminar'}));tr.append(a);items.b.append(tr);}if(!entries.size)empty(items.b,4,'Agregue productos.');}
- function append(p,quantity=''){const id=Number(p.producto_id??p.id);if(!Number.isSafeInteger(id)||id<=0||entries.has(id)||entries.size>=50)return;const qty=input();qty.inputMode='decimal';qty.value=quantity;qty.setAttribute('aria-label','Cantidad '+p.sku);entries.set(id,{sku:p.sku,nombre:p.nombre??p.producto,qty});}
+ const receiving=!!existing,t=existing?.traspaso,{d,content,foot,close}=modal(receiving?'Nueva recepción de traspaso':'Nuevo traspaso'),status=el('p',null,'hd-doc-status'),code=input(),from=el('select'),to=el('select'),mode=el('select'),just=el('textarea'),grid=el('div',null,'hd-doc-filter'),items=table(['SKU','Producto','Cantidad','Cantidad según guía','Acciones']),entries=new Map();
+ let busy=false,submitted=false,externalPair=null;const token=uuid();code.value='Automático';code.disabled=true;just.rows=3;just.maxLength=4000;mode.append(opt('INMEDIATO','Inmediato'),opt('DESPACHO_RECEPCION','Despacho y recepción'));from.append(opt('','Seleccione origen'));to.append(opt('','Seleccione destino'));
+ const docPanel=el('section',null,'surface-panel'),docGrid=el('div',null,'hd-doc-filter'),docFields={};
+ docPanel.hidden=true;docPanel.append(el('h3','Guía electrónica de transporte externo'),el('p','Registre una guía real emitida previamente y su consulta oficial. El sistema no emite DTE desde este formulario.'));
+ for(const [key,label,type] of [['rut_emisor','RUT emisor y receptor','text'],['folio','Folio guía tipo 52','text'],['fecha_emision','Fecha de emisión','date'],['salida','Salida programada','datetime-local'],['llegada','Llegada programada','datetime-local'],['direccion_origen','Dirección de origen','text'],['comuna_origen','Comuna de origen','text'],['direccion_destino','Dirección de destino','text'],['comuna_destino','Comuna de destino','text'],['rut_transportista','RUT transportista','text'],['rut_conductor','RUT conductor','text'],['nombre_conductor','Nombre conductor','text'],['patente','Patente vehículo','text'],['documento','Guía electrónica PDF (máx. 1 MB)','file'],['consulta','Consulta oficial PDF (máx. 1 MB)','file']]){
+  const n=input(type);docFields[key]=n;if(type==='file')n.accept='application/pdf,.pdf';
+  if(['rut_emisor','direccion_origen','direccion_destino','comuna_origen','comuna_destino'].includes(key))n.readOnly=true;
+  docGrid.append(field(label,n));
+ }
+ docPanel.append(docGrid);
+ const file64=file=>new Promise((resolve,reject)=>{if(!file||file.size<8||file.size>1048576){reject(new Error('Adjunte ambos PDF, de hasta 1 MB cada uno.'));return;}const reader=new FileReader();reader.onerror=()=>reject(new Error('No se pudo leer el archivo.'));reader.onload=()=>{const v=String(reader.result),i=v.indexOf(',');if(i<0){reject(new Error('Archivo no legible.'));return;}resolve(v.slice(i+1));};reader.readAsDataURL(file);});
+ function redraw(){items.b.replaceChildren();items.wrap.querySelectorAll('th')[3].hidden=!externalPair;for(const [id,e] of entries){const tr=el('tr'),qty=e.qty;tr.append(el('td',e.sku),el('td',e.nombre));const c=el('td');c.append(qty);tr.append(c);const dc=el('td');dc.hidden=!externalPair;dc.append(e.docqty);tr.append(dc);const a=el('td');a.append(window.RutaHDListUI.action('Quitar '+e.sku,()=>{if(!submitted){entries.delete(id);redraw();}},{kind:'eliminar'}));tr.append(a);items.b.append(tr);}if(!entries.size)empty(items.b,externalPair?5:4,'Agregue productos.');}
+ function append(p,quantity=''){const id=Number(p.producto_id??p.id);if(!Number.isSafeInteger(id)||id<=0||entries.has(id)||entries.size>=50)return;const qty=input();qty.inputMode='decimal';qty.value=quantity;qty.setAttribute('aria-label','Cantidad '+p.sku);const docqty=input();docqty.inputMode='decimal';docqty.setAttribute('aria-label','Cantidad según guía '+p.sku);entries.set(id,{sku:p.sku,nombre:p.nombre??p.producto,qty,docqty});}
  const find=btn('Buscar producto',async()=>{if(submitted)return;try{const p=await window.RutaHDBuscadorProductos.openSingle({title:'Producto del traspaso',excludeIds:[...entries.keys()]});if(p&&d.open){append(Array.isArray(p)?p[0]:p);redraw();}}catch(e){error(status,e);}});
  if(receiving){for(const p of existing.detalles||[])if(!/^0(?:\.0+)?$/.test(String(p.pendiente_recepcion)))append(p,'');grid.append(field('Código',code),el('p',t.numero_interno+' · '+t.bodega_destino));}else grid.append(field('Código',code),field('Origen',from),field('Destino',to),field('Modalidad',mode));
  const back=btn('Cerrar',()=>{if(!busy)d.close();});
@@ -301,33 +310,60 @@ function transferForm(existing,reload){
   for(const [id,e] of entries){const q=e.qty.value.trim().replace(',','.');if(receiving&&!q)continue;if(!/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,8})?$/.test(q)||/^0(?:\.0+)?$/.test(q)){error(status,{message:'Ingrese cantidades positivas de hasta ocho decimales.'});return;}payload.items.push({producto_id:id,cantidad:q});}
   if(!payload.items.length||payload.justificacion.length<10){error(status,{message:'Ingrese productos y una justificación de al menos diez caracteres.'});return;}
   if(!receiving){if(!from.value||!to.value||from.value===to.value){error(status,{message:'Seleccione dos bodegas diferentes.'});return;}Object.assign(payload,{bodega_origen_id:Number(from.value),bodega_destino_id:Number(to.value),modalidad:mode.value});}
+  let docFiles=null;
+  if(!receiving&&externalPair){
+   const doc={tipo_dte:52,indicador_traslado:5,detalle:[]};
+   for(const [key,n] of Object.entries(docFields))if(n.type!=='file'){doc[key]=n.value.trim();if(!doc[key]){error(status,{message:'Complete todos los datos de la guía y transporte.'});return;}}
+   doc.rut_receptor=doc.rut_emisor;
+   for(const [id,e] of entries){const q=e.docqty.value.trim().replace(',','.');if(!/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,8})?$/.test(q)||/^0(?:\.0+)?$/.test(q)){error(status,{message:'Ingrese las cantidades documentadas en unidad base.'});return;}doc.detalle.push({producto_id:id,cantidad:q});}
+   docFiles=[docFields.documento.files[0],docFields.consulta.files[0]];
+   if(docFiles.some(f=>!f||f.size<8||f.size>1048576)){error(status,{message:'Adjunte la guía y su consulta oficial en PDF (hasta 1 MB cada uno).'});return;}
+   payload.alcance_traslado='EXTERNO';payload.documento_externo=doc;
+  }
   busy=true;submitted=true;close.disabled=true;back.disabled=true;save.disabled=true;for(const n of content.querySelectorAll('input,select,textarea,button'))n.disabled=true;
-  try{const x=receiving?await api().transferReceiptCreate(t.id,payload):await api().transferCreate(payload);d.close();void reload();void transferDetail(receiving?t.id:x.id,reload,true);}catch(e){error(status,e);status.append(document.createTextNode(' Puede reintentar el mismo guardado o cerrar y revisar el listado.'));}finally{busy=false;if(d.open){close.disabled=false;back.disabled=false;save.disabled=false;}}
- },'button primary');save.disabled=!receiving;content.append(grid,el('h3','Productos'));if(!receiving)content.append(find);else content.append(el('p','Deje vacías las cantidades que no recibirá en esta operación.'));content.append(items.wrap,field('Justificación obligatoria',just),status);foot.append(back,save);redraw();
+  try{if(docFiles){payload.documento_externo.documento_pdf_base64=await file64(docFiles[0]);payload.documento_externo.consulta_pdf_base64=await file64(docFiles[1]);}const x=receiving?await api().transferReceiptCreate(t.id,payload):await api().transferCreate(payload);d.close();void reload();void transferDetail(receiving?t.id:x.id,reload,true);}catch(e){error(status,e);status.append(document.createTextNode(' Puede reintentar el mismo guardado o cerrar y revisar el listado.'));}finally{busy=false;if(d.open){close.disabled=false;back.disabled=false;save.disabled=false;}}
+ },'button primary');save.disabled=!receiving;content.append(grid,el('h3','Productos'));if(!receiving)content.append(find);else content.append(el('p','Deje vacías las cantidades que no recibirá en esta operación.'));content.append(items.wrap,docPanel,field('Justificación obligatoria',just),status);foot.append(back,save);redraw();
  d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
  if(!receiving)void(async()=>{try{
   const x=await api().transferWarehouses();if(!d.open)return;
-  const locals=x.bodegas||[],remote=x.destinos_intersucursal||[];
+  const locals=x.bodegas||[],remote=x.destinos_intersucursal||[],externals=x.destinos_externos||[];
   for(const b of locals)from.append(opt(b.id,b.nombre));
   function destinations(){
    const previous=to.value;to.replaceChildren(opt('','Seleccione destino'));
-   for(const b of locals)if(String(b.id)!==from.value)to.append(opt(b.id,b.nombre));
+   for(const b of locals)if(String(b.id)!==from.value&&!externals.some(p=>String(p.origen)===from.value&&String(p.destino)===String(b.id)))to.append(opt(b.id,b.nombre));
    for(const b of remote)if(String(b.origen)===from.value){const o=opt(b.destino,b.nombre+' · Sucursal '+b.sucursal);o.dataset.intersucursal='1';to.append(o);}
+   for(const b of externals)if(String(b.origen)===from.value){const o=opt(b.destino,b.nombre+' · Transporte externo');o.dataset.externo='1';to.append(o);}
    if([...to.options].some(o=>o.value===previous))to.value=previous;
    modality();
   }
-  function modality(){const cross=to.selectedOptions[0]?.dataset.intersucursal==='1';if(cross)mode.value='DESPACHO_RECEPCION';mode.disabled=cross;}
+  function modality(){const external=to.selectedOptions[0]?.dataset.externo==='1',cross=to.selectedOptions[0]?.dataset.intersucursal==='1'||external;const prev=externalPair;externalPair=external?externals.find(p=>String(p.origen)===from.value&&String(p.destino)===to.value)||null:null;if(cross)mode.value='DESPACHO_RECEPCION';mode.disabled=cross;docPanel.hidden=!externalPair;if(externalPair!==prev){for(const [k,n] of Object.entries(docFields))n.value=externalPair?.[k]||'';for(const e of entries.values())e.docqty.value='';redraw();}}
   from.addEventListener('change',destinations);to.addEventListener('change',modality);destinations();
-  save.disabled=locals.length<2&&!remote.length;
+  save.disabled=locals.length<2&&!remote.length&&!externals.length;
  }catch(e){error(status,e);}})();
 }
 async function transferDetail(id,reload,ready=false){
  const {d,content,foot,close}=modal('Traspaso de inventario'),status=el('p','Cargando…','hd-doc-status');content.append(status);foot.append(btn('Cerrar',()=>d.close()));
  try{const x=await api().transfer(id);if(!d.open)return;const h=x.traspaso,t=table(['SKU','Producto','Solicitada','Despachada','Recibida','Pendiente','CPP despacho']),ops=el('section');
  for(const l of x.detalles||[])row(t.b,[l.sku,l.producto,num(l.cantidad_solicitada),num(l.cantidad_despachada),num(l.cantidad_recibida),num(l.pendiente_recepcion),num(l.costo_cpp_snapshot)]);
+ const ext=x.documentacion_externa,docs=el('section',null,'surface-panel'),checked=input('checkbox'),downloads=new Set();
+ if(ext){
+  const snap=ext.snapshot||{};
+  docs.append(el('h3','Transporte externo · Guía electrónica '+ext.folio),el('p','Emisión: '+ext.fecha_emision+' · '+(ext.revisado?'Revisión registrada':'Pendiente de revisión documental')),el('p','RUT emisor/receptor: '+snap.rut_emisor),el('p','Origen: '+snap.direccion_origen+' · '+snap.comuna_origen),el('p','Destino: '+snap.direccion_destino+' · '+snap.comuna_destino),el('p','Salida: '+snap.salida+' · Llegada: '+snap.llegada),el('p','Transportista: '+snap.rut_transportista+' · Conductor: '+snap.nombre_conductor+' ('+snap.rut_conductor+') · Patente: '+snap.patente));
+  const dt=table(['Producto','Cantidad según guía']);
+  for(const l of snap.detalle||[]){const product=(x.detalles||[]).find(p=>String(p.producto_id)===String(l.producto_id));row(dt.b,[product?product.sku+' · '+product.producto:l.producto_id,num(l.cantidad)]);}
+  docs.append(dt.wrap);
+  for(const [kind,label] of [['documento','Descargar guía electrónica'],['consulta','Descargar consulta oficial']]){
+   const button=btn(label,async()=>{button.disabled=true;try{const blob=await api().transferDocument(id,kind);if(!d.open)return;const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download='traspaso-'+id+'-'+kind+'.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);downloads.add(kind);}catch(e){error(status,e);}finally{button.disabled=false;}});docs.append(button);
+  }
+  if(!ext.revisado&&x.puede_despachar!==false)docs.append(field('Confirmo haber cotejado ambos documentos, su vigencia, identidad, transporte y cantidades con el traspaso.',checked));
+ }
  ops.append(el('h3','Operaciones'));let busy=false;const tokens=new Map();d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
  const add=(host,label,action,o,receipt=false)=>{const permission=action==='despachar'?'confirmar':action;if(!ready||x.escrituras_habilitadas!==true||(receipt?x.puede_recibir===false:x.puede_despachar===false)||!can('inventario.operaciones.'+permission))return;const b=btn(label,async()=>{if(busy)return;busy=true;try{
-   const decision=await confirmAction(action==='despachar'?'confirmar':action,receipt?'recepción de traspaso':'traspaso');if(decision===null||!d.open)return;const data={version:Number(o.version)};
+   if(ext&&!receipt&&action==='aprobar'&&(!checked.checked||downloads.size!==2)){error(status,{message:'Descargue y revise los dos PDF, y confirme la revisión documental.'});return;}
+   const subject=receipt?'recepción de traspaso':ext&&action==='anular'?'traspaso (no anula la guía tributaria)':'traspaso';
+   const decision=await confirmAction(action==='despachar'?'confirmar':action,subject);if(decision===null||!d.open)return;const data={version:Number(o.version)};
+   if(ext&&!receipt&&action==='aprobar'){data.documento_externo_revisado=true;data.contrato_documental_sha256=ext.contrato_sha256;}
+   if(ext&&!receipt&&action==='anular')data.documento_externo_anulacion_revisada=true;
    if(['confirmar','despachar'].includes(action)){if(!tokens.has(o.id))tokens.set(o.id,uuid());data.token_confirmacion=tokens.get(o.id);}else data.motivo=decision;
    close.disabled=true;for(const n of d.querySelectorAll('button'))n.disabled=true;
    if(receipt)await api().transferReceiptAction(id,o.id,action,data);else await api().transferAction(id,action,data);
@@ -340,7 +376,7 @@ async function transferDetail(id,reload,ready=false){
   if(['INV_PEND_APROBACION','INV_APROBADA'].includes(o.estado))add(actions,'Anular','anular',o,receipt);
   if(o.estado==='INV_APROBADA')add(actions,receipt?'Confirmar recepción':o.etapa==='DESPACHO'?'Despachar':'Confirmar traspaso',o.etapa==='DESPACHO'?'despachar':'confirmar',o,receipt);
  }
- status.textContent='';content.replaceChildren(el('h3',h.numero_interno+' · '+h.estado_traspaso),el('p',h.bodega_origen+' → '+h.bodega_destino+(x.rol_sucursal&&x.rol_sucursal!=='LOCAL'?' · '+(x.rol_sucursal==='ORIGEN'?'Sucursal de origen':'Sucursal de destino'):'')),el('p',h.justificacion),t.wrap,ops,status);
+ status.textContent='';content.replaceChildren(el('h3',h.numero_interno+' · '+h.estado_traspaso),el('p',h.bodega_origen+' → '+h.bodega_destino+(x.rol_sucursal&&x.rol_sucursal!=='LOCAL'?' · '+(x.rol_sucursal==='ORIGEN'?'Sucursal de origen':'Sucursal de destino'):'')),el('p',h.justificacion),...(ext?[docs]:[]),t.wrap,ops,status);
  const pdf=btn('Comprobante PDF',async()=>{if(busy)return;pdf.disabled=true;try{const blob=await api().transferPdf(id);if(!d.open)return;const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download='traspaso-'+id+'.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){error(status,e);}finally{pdf.disabled=false;}},'button ghost');foot.append(pdf);
 
  if(ready&&x.escrituras_habilitadas===true&&x.puede_recibir!==false&&can('inventario.operaciones.gestionar')&&['DESPACHADO','PARCIAL'].includes(h.estado_traspaso)&&!x.recepcion_activa)foot.append(btn('Nueva recepción',()=>{d.close();transferForm(x,reload);},'button primary'));
