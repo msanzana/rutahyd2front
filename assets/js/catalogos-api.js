@@ -166,13 +166,14 @@
     finally{finish?.();}
   }
 
-  async function pdfOrden(idValue,resource='ordenes-compra') {
+  async function pdfOrden(idValue,resource='ordenes-compra',suffix='pdf') {
+    if(!['pdf','documentacion/documento','documentacion/consulta'].includes(suffix))throw Error('Documento no permitido.');
     if(!endpoint||!bearer)throw Error('Inicia sesión para ver el documento.');
     const token=bearer;
-    const done=window.RutaHDCarga?.start({path:'/'+resource+'/'+idValue+'/pdf',method:'GET'});
+    const done=window.RutaHDCarga?.start({path:'/'+resource+'/'+idValue+'/'+suffix,method:'GET'});
     const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),30000);
     try{
-      const response=await fetch(endpoint+'/'+resource+'/'+id(idValue)+'/pdf',{
+      const response=await fetch(endpoint+'/'+resource+'/'+id(idValue)+'/'+suffix,{
         headers:{Authorization:'Bearer '+token,Accept:'application/pdf'},
         credentials:'same-origin',cache:'no-store',signal:abort.signal
       });
@@ -186,7 +187,7 @@
       if(!(response.headers.get('Content-Type')||'').includes('application/pdf'))
         throw Error('El servidor no entregó un PDF válido.');
       const blob=await response.blob();
-      if(blob.size<100||blob.size>10485760)throw Error('Tamaño del PDF incorrecto.');
+      if(suffix==='pdf'?(blob.size<100||blob.size>10485760):(blob.size<8||blob.size>1048576))throw Error('Tamaño del PDF incorrecto.');
       return blob;
     }finally{clearTimeout(timer);done?.();}
   }
@@ -304,6 +305,7 @@
     transfers: (page=1,buscar='',filters={})=>send('/inventario/traspasos?'+new URLSearchParams({page:String(page),buscar,...filters})),
     transfer: rid=>send('/inventario/traspasos/'+id(rid)),
     transferPdf: rid=>pdfOrden(rid,'inventario/traspasos'),
+    transferDocument: (rid,tipo)=>{if(!['documento','consulta'].includes(tipo))throw Error('Documento inválido.');return pdfOrden(rid,'inventario/traspasos','documentacion/'+tipo);},
     transferWarehouses: ()=>send('/inventario/traspasos/bodegas'),
     transferCreate: data=>send('/inventario/traspasos','POST',data),
     transferAction: (rid,action,data)=>{if(!['aprobar','anular','confirmar','despachar'].includes(action))throw Error('Acción inválida.');return send('/inventario/traspasos/'+id(rid)+'/'+action,'POST',data);},
