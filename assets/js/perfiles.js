@@ -1,236 +1,258 @@
-/* Matriz de módulos de Productos por perfil (rol).
- * Solamente una sesión autenticada como administrador puede editarla.
- */
+/* V109 · perfiles: listado estándar y editor jerárquico dinámico. */
 (() => {
-  'use strict';
-  const access = () => window.RutaHDAccesos;
-  const api = () => window.RutaHDApiCatalogos;
-  const $ = (selector,root=document)=>root.querySelector(selector);
-  const el = (tag,cls,text) => {
-    const node=document.createElement(tag);
-    if(cls)node.className=cls;
-    if(text!==undefined)node.textContent=String(text);
-    return node;
-  };
-  const catalogos=window.RutaCatalogos?.CONFIG||{
-    rubros:{title:'Rubros'},departamentos:{title:'Departamentos'},
-    familias:{title:'Familias'},lineas:{title:'Líneas'},
-    marcas:{title:'Marcas'},modelos:{title:'Modelos'},
-    tipos_unidad:{title:'Tipos de unidad'},tipos_codigos_barras:{title:'Tipos de códigos de barras'},
-    tipos_envasado:{title:'Tipos de envasado'},
-    condiciones_tributarias:{title:'Condiciones tributarias'}
-  };
-  let root=null,roles=[],selectedId=null,busy=false,assignBusy=false;
-  function status(message,error=false) {
-    const target=root&&$('#rolesStatus',root);
-    if(target){target.textContent=message;target.setAttribute('role',error?'alert':'status');}
+ 'use strict';
+ const api=()=>window.RutaHDApiCatalogos, acl=()=>window.RutaHDAccesos, ui=()=>window.RutaHDListUI;
+ const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n;};
+ const btn=(name,cls,fn)=>{const b=el('button','button '+cls,name);b.type='button';b.addEventListener('click',fn);return b;};
+ const norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es-CL');
+ const labelKey=s=>String(s).replace(/_/g,' ').replace(/^./,c=>c.toUpperCase());
+ const actionNames={ver:'Ver',gestionar:'Gestionar',aprobar:'Aprobar',confirmar:'Confirmar',anular:'Anular',revisar_tributaria:'Revisión tributaria'};
+ const node=(key,label)=>({key,label,children:new Map(),kind:'menu',permission:null,sub:null,note:''});
+ function buildTree(data,nav){
+  const root=node('root',''), paths=new Map(), cats=new Map();
+  const step=(key,label)=>({key,label});
+  const ensure=(path)=>{let n=root;for(const p of path){if(!n.children.has(p.key))n.children.set(p.key,node(p.key,p.label));n=n.children.get(p.key);}return n;};
+  const menuPath=(key,label,parent)=>[...parent,step(key,label)];
+  const caption=b=>b.querySelector('span')?.textContent.trim()||b.textContent.trim()||b.dataset.nav||'Opciones';
+  const visited=new Set();
+  function scan(container,parent=[]){
+   if(!container||visited.has(container))return;visited.add(container);
+   for(const item of container.children){
+    if(item.classList.contains('nav-group')){
+     const head=item.querySelector(':scope > .nav-parent > [data-nav]');
+     if(!head)continue;
+     const p=menuPath('nav:'+head.dataset.nav,caption(head),parent);
+     ensure(p).kind='group';paths.set(head.dataset.nav,p);
+     const control=item.querySelector(':scope > .nav-parent > [aria-controls]');
+     const target=control&&document.getElementById(control.getAttribute('aria-controls'));
+     scan(target,p);continue;
+    }
+    if(item.matches('button[data-nav],button[data-admin-catalog]')){
+     const c=item.dataset.adminCatalog||item.dataset.catalogKey;
+     const key=item.dataset.nav||('catalogos.'+c);
+     const p=menuPath('menu:'+key,caption(item),parent);
+     ensure(p);paths.set(key,p);if(c)cats.set(c,p);
+     continue;
+    }
+    const toggle=item.querySelector(':scope > button[aria-controls]');
+    if(toggle){
+     const p=menuPath('branch:'+toggle.getAttribute('aria-controls'),caption(toggle),parent);
+     ensure(p).kind='group';scan(document.getElementById(toggle.getAttribute('aria-controls')),p);
+    }else if(item.children.length)scan(item,parent);
+   }
   }
-  function unauthorized() {
-    root.appendChild(el('p','catalog-footnote',
-      'Inicia sesión con un perfil administrador para gestionar los accesos.'));
+  scan(nav);
+  const group=(k,title)=>paths.get(k)||[step('fallback:'+k,title)];
+  // Las rutas del menú solo aportan jerarquía visual; jamás crean permisos.
+  const basePaths={
+   'productos':group('productos','Productos').slice(0,1),
+   'compras':group('compras','Compras').slice(0,1),
+   'clientes':group('clientes','Clientes').slice(0,1),
+   'ventas':group('ventas','Ventas'),
+   'inventario':group('bodega','Bodega'),
+   'inventario.operaciones':[...group('bodega','Bodega'),step('shared:ops','Permisos compartidos de operaciones')],
+   'inventario.catalogos':group('administracion_inventario','Catálogos de inventario'),
+   'inventario.sucursales':group('administracion_sucursales','Sucursales'),
+   'sucursales.accesos':[...group('administracion_sucursales','Sucursales'),step('shared:access','Accesos por sucursal')],
+   'administracion.documentos':group('administracion_documentos','Documentos'),
+  };
+  for(const p of data.permisos){
+   const code=String(p.codigo),parts=code.split('.'),action=parts.pop()||code,prefix=parts.join('.');
+   let path=basePaths[prefix];
+   if(prefix.startsWith('productos.catalogos.')){
+    const key=prefix.slice('productos.catalogos.'.length);
+    path=cats.get(key)||[...basePaths.productos,step('catalogos','Catálogos'),step('catalog:'+key,labelKey(key))];
+   }
+   if(!path){
+    path=[step('other','Otros permisos registrados'),...parts.map((x,i)=>step('prefix:'+parts.slice(0,i+1).join('.'),labelKey(x)))];
+   }
+   const n=ensure([...path,step('perm:'+code,actionNames[action]||labelKey(action))]);
+   n.kind='permission';n.permission=p;n.note=code;
   }
+  const subPaths={
+   productos_listado:group('productos','Productos'),
+   proveedores_listado:group('proveedores','Proveedores'),
+   proveedores_productos:group('proveedores_productos','Productos de proveedores')
+  };
+  for(const [k,title] of Object.entries(data.submodulos||{})){
+   const p=subPaths[k]||[step('other-sub','Submódulos'),step('sub:'+k,title)];
+   const n=ensure(p);n.sub=k;n.kind='sub';n.note='Requiere '+(data.bases?.[k]||'permiso general');
+  }
+  for(const key of ['usuarios','perfiles']){
+   if(paths.has(key)){const n=ensure(paths.get(key));n.kind='reserved';n.note='Solo administración';}
+  }
+  // N niveles: no hay una profundidad máxima fijada en el modelo.
+  function classify(n,depth){
+   if(n.kind==='menu'&&n.children.size)n.kind='group';
+   if(n.kind==='menu')n.note='Sin permiso independiente; sujeto a los permisos generales y guardas.';
+   n.depth=depth;for(const c of n.children.values())classify(c,depth+1);
+  }
+  classify(root,-1);return root;
+ }
+ function mount(parent){
+  if(!parent)return;
+  const root=el('section','surface-panel hd-profile-panel');root.id='rolesArbol';parent.append(root);
+  const h=el('h2','','Perfiles y permisos'),status=el('p','catalog-footnote');status.setAttribute('role','status');
+  root.append(h,status);
+  if(!acl()?.authenticated()||!acl()?.isAdmin()){status.textContent='Acceso reservado a administración.';return;}
+  let data=null,selected=null,page=1,query='',loading=false,dialog=null;
+  const show=(text,error=false)=>{status.textContent=text;status.setAttribute('role',error?'alert':'status');};
+  const toolbar=el('div','hd-profile-toolbar'), search=el('input'),select=el('select');
+  search.type='search';search.placeholder='Buscar perfiles…';search.setAttribute('aria-label','Buscar perfiles');
+  const sl=el('label','field hd-profile-select');sl.append(el('span','','Perfil'),select);
+  select.setAttribute('aria-label','Seleccionar perfil');
+  const editSelected=btn('Editar','ghost',()=>{const r=data?.roles.find(x=>String(x.id)===select.value);if(r)open(r);});
+  const create=btn('+ Nuevo perfil','primary',()=>open(null));
+  toolbar.append(sl,editSelected,search,create);root.append(toolbar);
+  const top=el('nav','list-pagination'),bottom=el('nav','list-pagination');top.setAttribute('aria-label','Paginación superior');bottom.setAttribute('aria-label','Paginación inferior');
+  const wrap=el('div','catalog-table-scroll'),table=el('table','catalog-table normalized-table');
+  const head=el('thead'),hr=el('tr');for(const t of ['Código','Perfil','Descripción','Permisos','Acciones'])hr.append(el('th','',t));
+  head.append(hr);const body=el('tbody');table.append(head,body);wrap.append(table);root.append(top,wrap,bottom);
+  function filter(){return (data?.roles||[]).filter(r=>norm([r.id,r.codigo,r.nombre,r.descripcion].join(' ')).includes(norm(query)));}
+  function paint(){
+   if(!data||!root.isConnected)return;
+   const opts=data.roles,rows=filter(),size=25,pages=Math.max(1,Math.ceil(rows.length/size));
+   page=Math.min(page,pages);
+   select.replaceChildren();const empty=el('option','','Seleccionar perfil…');empty.value='';select.append(empty);
+   for(const r of opts){const o=el('option','',r.nombre);o.value=String(r.id);select.append(o);}
+   select.value=selected===null?'':String(selected);
+   editSelected.disabled=!opts.some(r=>String(r.id)===select.value);
+   create.disabled=loading||!data;
+   body.replaceChildren();
+   for(const r of rows.slice((page-1)*size,page*size)){
+    const tr=el('tr');if(String(r.id)===String(selected))tr.classList.add('hd-profile-selected');
+    tr.append(el('td','',r.id),el('td','',r.nombre),el('td','',r.descripcion||'—'),
+      el('td','',r.editable?String(r.permisos.length):'Administrador protegido'));
+    const td=el('td','list-action-cell');
+    td.append(ui().action((r.editable?'Editar ':'Ver ')+r.nombre,()=>{selected=r.id;paint();open(r);},{kind:r.editable?'editar':'ver'}));tr.append(td);body.append(tr);
+   }
+   if(!rows.length){const tr=el('tr'),td=el('td','','No hay perfiles para mostrar.');td.colSpan=5;tr.append(td);body.append(tr);}
+   const go=n=>{if(n===page)return;page=n;paint();root.scrollIntoView({block:'start',behavior:'smooth'});};
+   for(const nav of [top,bottom])ui().renderPager(nav,{page,pages,total:rows.length,label:'perfiles',onPage:go,autoTop:false});
+  }
+  function apply(q){query=q;search.value=q;page=1;paint();}
+  search.addEventListener('input',()=>apply(search.value));ui().registerSearch(root,q=>apply(q),'Buscar perfiles…');
+  select.addEventListener('change',()=>{
+   selected=select.value||null;if(selected!==null){query='';search.value='';page=1+Math.floor(data.roles.findIndex(r=>String(r.id)===selected)/25);}
+   paint();
+  });
   async function load(){
-    if(!access().authenticated()||!access().isAdmin()){unauthorized();return;}
-    status('Consultando perfiles y autorizaciones…');
-    try{
-      const response=await api().roleCatalogPermissions();
-      roles=response.roles||[];
-      if(!roles.some(r=>String(r.id)===String(selectedId))) selectedId=roles.find(r=>r.editable)?.id||roles[0]?.id;
-      renderMatrix();
-      await renderUsers();
-      status('Permisos actualizados. Los cambios se aplicarán en las próximas operaciones.');
-    }catch(e){status('No fue posible consultar permisos (HTTP '+(e.status||'conexión')+').',true);}
+   if(loading)return;loading=true;create.disabled=true;show('Cargando perfiles…');
+   try{const result=await api().profilesTree();if(!root.isConnected)return;
+    if(!Array.isArray(result.roles)||!Array.isArray(result.permisos)||!result.submodulos)throw Error('Respuesta de perfiles inválida');
+    data=result;if(!data.roles.some(r=>String(r.id)===String(selected)))selected=null;
+    show('');paint();
+   }catch(e){show(e.message||'No fue posible consultar perfiles.',true);}
+   finally{loading=false;if(data&&root.isConnected)paint();}
   }
-  function mount(parent){
-    if(!parent)return;
-    const surface=el('section','surface-panel perfiles-panel');surface.id='rolesCatalogos';
-    root=surface;parent.appendChild(root);
-    root.appendChild(el('h2','','Perfiles y permisos por módulo'));
-    root.appendChild(el('p','catalog-footnote',
-      'Cada perfil define los accesos disponibles. Expande los módulos para revisar y editar sus opciones.'));
-    const message=el('p','catalog-footnote');message.id='rolesStatus';
-    root.appendChild(message);
-    load();
-  }
-  async function renderUsers(){
-    if(!root || !access().authenticated() || !access().isAdmin())return;
-    $('#usersProfiles',root)?.remove();
-    const panel=el('section','profiles-users');panel.id='usersProfiles';
-    panel.appendChild(el('h3','','Usuarios y sus perfiles'));
-    panel.appendChild(el('p','catalog-footnote',
-      'Cada usuario hereda los permisos del perfil asignado. Por seguridad, esta pantalla no permite cambiar cuentas administradoras ni elevar usuarios al rol administrador.'));
-    root.appendChild(panel);
-    try{
-      const result=await api().usersForProfiles();
-      const users=result.usuarios||[];
-      if(!users.length){
-        panel.appendChild(el('p','catalog-footnote','No hay usuarios para asignar.'));return;
+  function open(role){
+   if(!data||dialog||!root.isConnected||!acl().isAdmin())return;
+   const editable=!role||role.editable,admin=role?.editable===false;
+   const original=new Set(role?.permisos||[]),grants=new Set(original);
+   const sub=Object.fromEntries(Object.keys(data.submodulos).map(k=>[k,role?
+      (role.submodulos?.[k]==null?null:{...role.submodulos[k]}):{ver:false,gestionar:false}]));
+   const schema=buildTree(data,document.querySelector('#sidebar .nav'));
+   const d=el('dialog','modal catalog-dialog crud-dialog hd-profile-dialog');dialog=d;
+   const form=el('form','crud-shell hd-profile-form'),head=el('div','crud-heading'),copy=el('div','crud-heading-copy');
+   const title=el('h2','',role?(editable?'Editar perfil':'Consultar perfil'):'Nuevo perfil');
+   title.id='hd-profile-title';d.setAttribute('aria-labelledby',title.id);copy.append(title);
+   let saving=false,dirty=false;
+   const close=()=>{if(saving)return;if(dirty&&editable&&!window.confirm('¿Descartar cambios sin guardar?'))return;d.close();};
+   const x=btn('Cerrar','ghost',close);head.append(copy,x);form.append(head);
+   const fields=el('div','hd-profile-fields');
+   ui().recordCode(fields,role?.id??null);
+   function field(name,value,max,required=false){const l=el('label','field');const i=el('input');i.value=value||'';i.maxLength=max;i.required=required;i.disabled=!editable;i.addEventListener('input',()=>{dirty=true;});l.append(el('span','',name),i);fields.append(l);return i;}
+   const name=field('Nombre del perfil',role?.nombre,80,true),desc=field('Descripción',role?.descripcion,240);
+   name.minLength=2;form.append(fields);
+   const tools=el('div','hd-profile-tree-tools'),find=el('input'),summary=el('span','catalog-footnote');
+   find.type='search';find.placeholder='Buscar opciones o permisos…';find.setAttribute('aria-label','Buscar en el árbol');
+   const tree=el('div','hd-profile-tree');tree.setAttribute('aria-label','Árbol de opciones y permisos');
+   const labels=el('div','hd-profile-tree-header');labels.append(el('span','','Opción'),el('span','','Tipo / acceso'));
+   tools.append(find,btn('Expandir todo','ghost',()=>{tree.querySelectorAll('details').forEach(n=>{n.open=true;});}),
+      btn('Contraer todo','ghost',()=>{tree.querySelectorAll('details').forEach(n=>{n.open=false;});}),summary);
+   form.append(tools,labels,tree);
+   const note=el('p','catalog-footnote',admin?'Administrador protegido. Acceso implícito, no editable.':
+     'Los permisos compartidos se modifican una sola vez. Las opciones sin permiso independiente no conceden acceso por sí mismas. Las guardas operativas siguen vigentes.');
+   form.append(note);
+   const msg=el('p','catalog-footnote');msg.setAttribute('role','alert');form.append(msg);
+   const footer=el('div','crud-footer hd-profile-footer');footer.append(btn('Cerrar','ghost',close));
+   if(editable){const save=el('button','button primary','Guardar');save.type='submit';footer.append(save);}
+   form.append(footer);d.append(form);document.body.append(d);
+   const bindings=[];
+   function sync(){
+    for(const b of bindings){const {input,kind,key,action,p}=b;
+     if(kind==='permission'){input.checked=admin||grants.has(key);input.disabled=!editable||!p.editable;}
+     else if(kind==='inherit'){input.checked=admin||sub[key]===null;input.disabled=!editable;}
+     else{input.checked=admin||(sub[key]===null?grants.has(data.bases[key]):Boolean(sub[key]?.[action]));input.disabled=!editable||sub[key]===null;}
+    }
+    summary.textContent=admin?'Acceso administrador':grants.size+' permisos seleccionados';
+   }
+   function check(text,kind,key,action,p){
+    const l=el('label','hd-profile-check'),input=el('input');input.type='checkbox';input.setAttribute('aria-label',text);
+    l.append(input,el('span','',text));bindings.push({input,kind,key,action,p});
+    input.addEventListener('change',()=>{
+     dirty=true;
+     if(kind==='permission'){
+      if(input.checked)grants.add(key);else grants.delete(key);
+      // Solo los catálogos tienen este contrato Ver/Gestionar implícito.
+      if(key.startsWith('productos.catalogos.')){
+       const sibling=key.replace(/\.(ver|gestionar)$/,action==='gestionar'?'.ver':'.gestionar');
+       if(action==='gestionar'&&input.checked&&data.permisos.some(x=>x.codigo===sibling&&x.editable))grants.add(sibling);
+       if(action==='ver'&&!input.checked)grants.delete(sibling);
       }
-      const grid=el('div','permissions-table-scroll');
-      const table=el('table','permissions-table');
-      const head=el('thead'),row=el('tr');
-      ['Usuario','Perfil actual','Cambiar perfil'].forEach(label=>row.appendChild(el('th','',label)));
-      head.appendChild(row);table.appendChild(head);
-      const body=el('tbody');
-      users.forEach(user=>{
-        const tr=el('tr');
-        tr.appendChild(el('td','',user.nombre+' ('+user.correo_electronico+')'));
-        tr.appendChild(el('td','',user.perfil));
-        const cell=el('td'),group=el('div','profile-user-assignment');
-        const choice=el('select');choice.setAttribute('aria-label','Perfil de '+user.nombre);
-        roles.forEach(role=>{
-          const option=el('option','',role.nombre);
-          option.value=role.id;choice.appendChild(option);
-        });
-        choice.value=String(user.rol_id);
-        const current=roles.find(r=>Number(r.id)===Number(user.rol_id));
-        if(current?.codigo==='administrador'){
-          choice.disabled=true;group.appendChild(choice);
-          group.appendChild(el('small','', 'Administrador protegido'));
-        }else{
-          const save=el('button','button ghost','Asignar');
-          save.type='button';
-          save.addEventListener('click',async()=>{
-            if(assignBusy)return;
-            assignBusy=true;
-            try{
-              await api().assignUserRole(user.id,choice.value);
-              status('Nuevo perfil asignado a '+user.nombre+'.');
-              await renderUsers();
-            }catch(e){status('No se pudo asignar el perfil (HTTP '+(e.status||'conexión')+').',true);}
-            finally{assignBusy=false;}
-          });
-          group.appendChild(choice);group.appendChild(save);
-        }
-        cell.appendChild(group);tr.appendChild(cell);body.appendChild(tr);
-      });
-      table.appendChild(body);grid.appendChild(table);panel.appendChild(grid);
-    }catch(e){
-      panel.appendChild(el('p','catalog-footnote',
-        'No se pudieron consultar los usuarios (HTTP '+(e.status||'conexión')+').'));
+     }else if(kind==='inherit'){
+      sub[key]=input.checked?null:{ver:false,gestionar:false};
+     }else if(sub[key]!==null){
+      sub[key][action]=input.checked;if(action==='gestionar'&&input.checked)sub[key].ver=true;
+      if(action==='ver'&&!input.checked)sub[key].gestionar=false;
+     }
+     sync();
+    });return l;
+   }
+   function hasMatch(n,q){return !q||norm(n.label+' '+n.note).includes(q)||[...n.children.values()].some(c=>hasMatch(c,q));}
+   function render(n,depth,q,ancestorMatch=false){
+    const match=ancestorMatch||!q||norm(n.label+' '+n.note).includes(q);
+    if(!match&&!hasMatch(n,q))return null;
+    const group=n.children.size>0,container=el(group?'details':'div','hd-profile-node');
+    const row=el(group?'summary':'div','hd-profile-node-row'),label=el('span','hd-profile-node-name',n.label);
+    const kind=n.kind==='permission'?(n.permission.editable?'Permiso':'Reservado'):n.kind==='sub'?'Submódulo':n.kind==='reserved'?'Reservado':group?(depth===0?'Módulo':'Grupo'):(depth===0?'Módulo':'Opción heredada');
+    const type=el('span','hd-profile-kind',kind);
+    if(n.kind==='permission'){
+     const p=n.permission;label.replaceChildren(check(n.label,'permission',p.codigo,p.codigo.split('.').pop(),p));
+     label.title=p.codigo;
     }
+    row.append(label,type);container.append(row);
+    if(n.sub){
+     const rights=el('div','hd-profile-sub-rights');
+     rights.append(check('Heredar','inherit',n.sub),check('Ver','sub',n.sub,'ver'),check('Gestionar','sub',n.sub,'gestionar'),el('small','',n.note));container.append(rights);
+    }
+    if(n.kind==='reserved'||(n.kind==='menu'&&!group))row.title=n.note;
+    if(group){container.open=Boolean(q);const kids=el('div','hd-profile-children');
+     for(const c of n.children.values()){const child=render(c,depth+1,q,match&&Boolean(q));if(child)kids.append(child);}container.append(kids);}
+    return container;
+   }
+   function paintTree(){bindings.length=0;tree.replaceChildren();const q=norm(find.value.trim());
+    for(const n of schema.children.values()){const child=render(n,0,q);if(child)tree.append(child);}
+    if(!tree.children.length)tree.append(el('p','catalog-footnote','No hay opciones que coincidan.'));sync();
+   }
+   find.addEventListener('input',paintTree);paintTree();
+   d.addEventListener('cancel',e=>{e.preventDefault();close();});d.addEventListener('close',()=>{dialog=null;d.remove();},{once:true});
+   form.addEventListener('submit',async e=>{
+    e.preventDefault();if(!editable||saving||!acl().isAdmin())return;
+    saving=true;msg.textContent='Guardando…';const buttons=[...footer.querySelectorAll('button'),x];buttons.forEach(b=>b.disabled=true);
+    try{
+     const payload={nombre:name.value.trim(),descripcion:desc.value.trim()||null,
+      permisos:data.permisos.filter(p=>p.editable&&grants.has(p.codigo)).map(p=>p.codigo),submodulos:sub};
+     if(role)payload.revision=role.revision;
+     const result=role?await api().updateProfileTree(role.id,payload):await api().createProfileTree(payload);
+     if(!result.rol?.id)throw Error('Respuesta de guardado inválida');
+     selected=result.rol.id;dirty=false;d.close();await load();
+    }catch(error){msg.textContent=error.status===409?'El perfil cambió. Cierra el editor y actualiza el listado.':(error.message||'No fue posible guardar el perfil.');}
+    finally{saving=false;buttons.forEach(b=>b.disabled=false);}
+   });
+   try{d.showModal();if(editable)name.focus();}catch(e){dialog=null;d.remove();show('No fue posible abrir el editor.',true);}
   }
-  const TREE=[
-    {title:'Administración',children:[
-      ['tipos_unidad','Tipos de unidad'],['tipos_envasado','Tipos de envasado'],
-      ['condiciones_tributarias','Condición tributaria'],
-      ['tipos_codigos_barras','Tipos de códigos de barras'],
-      [null,'Usuarios'],[null,'Perfiles y permisos']
-    ]},
-    {title:'Compras',children:[]},
-    {title:'Ventas',children:[]},
-    {title:'Proveedores',children:[['proveedores_listado','Listado de proveedores'],
-     ['proveedores_productos','Proveedores productos']]},
-    {title:'Clientes',children:[]},
-    {title:'Productos',children:[['productos_listado','Listado de productos'],[null,'Listas de precios'],
-      ['rubros','Rubros'],['departamentos','Departamentos'],['familias','Familias'],
-      ['lineas','Líneas'],['marcas','Marcas'],['modelos','Modelos']]},
-    {title:'Bodega',children:[]},
-    {title:'Cuentas corrientes',children:[]}
-  ];
-  function renderMatrix(){
-    if(!root)return;
-    $('#rolesForm',root)?.remove();
-    const form=el('form','profiles-form');form.id='rolesForm';
-    if(!roles.length){
-      form.appendChild(el('p','catalog-footnote','No hay perfiles configurados.'));
-      root.appendChild(form);return;
-    }
-    const selectorRow=el('label','field');
-    selectorRow.appendChild(el('span','','Perfil de usuario'));
-    const selector=el('select');selector.id='selectorPerfil';
-    roles.forEach(role=>{
-      const option=el('option','',role.nombre+' ('+role.codigo+')');
-      option.value=role.id;selector.appendChild(option);
-    });
-    selector.value=String(selectedId);
-    selector.addEventListener('change',()=>{selectedId=Number(selector.value);renderMatrix();});
-    selectorRow.appendChild(selector);form.appendChild(selectorRow);
-    const role=roles.find(r=>String(r.id)===String(selectedId));
-    if(!role){root.appendChild(form);return;}
-    const intro=el('p','catalog-footnote',
-      'Árbol de permisos por módulo. Los catálogos permiten configurar Ver y Gestionar. '+
-      'Los listados de Productos y Proveedores tienen permisos independientes '+
-      'cuando esta función está habilitada. Las demás opciones heredan permisos generales.');
-    form.appendChild(intro);
-    const tree=el('div','permission-tree');tree.id='permissionTree';
-    const heading=el('div','permission-tree-head');
-    heading.append(el('span','','Módulo / Submódulo'),el('span','','Ver'),el('span','','Gestionar'));
-    tree.appendChild(heading);
-    const changes={};
-    for(const [key] of Object.entries(catalogos)){
-      const current=role.modulos?.[key]||{ver:false,gestionar:false};
-      changes[key]={ver:Boolean(current.ver),gestionar:Boolean(current.gestionar)};
-    }
-    const navChanges=role.submodulos&&typeof role.submodulos==='object'?
-      Object.fromEntries(['productos_listado','proveedores_listado','proveedores_productos'].map(k=>
-        [k,{ver:Boolean(role.submodulos?.[k]?.ver),
-             gestionar:Boolean(role.submodulos?.[k]?.gestionar)}])):null;
-    const editable=Boolean(role.editable);
-    for(const group of TREE){
-      const details=el('details','permission-tree-group');
-      details.open=group.title==='Productos'||group.title==='Administración';
-      const summary=el('summary','permission-tree-summary');
-      summary.append(el('span','',group.title));
-      const configurable=group.children.filter(([key])=>key&&
-        (Object.prototype.hasOwnProperty.call(changes,key)||navChanges&&key in navChanges)).length;
-      summary.append(el('small','',configurable?
-        configurable+' permisos independientes':'Permiso general'));
-      details.appendChild(summary);
-      if(group.children.length){
-        const children=el('div','permission-tree-children');
-        for(const [key,label] of group.children){
-          const row=el('div','permission-tree-row');
-          row.dataset.modulo=key?key.replace(/\./g,'_'):label.toLocaleLowerCase('es-CL').replace(/ /g,'_');
-          row.append(el('span','',label));
-          const rights=key?(changes[key]||navChanges?.[key]):null;
-          if(rights){
-            const check=(action)=>{
-              const wrapper=el('label');
-              const c=el('input');c.type='checkbox';c.dataset.permission=action;
-              c.setAttribute('aria-label',(action==='ver'?'Ver ':'Gestionar ')+label);
-              c.checked=rights[action];c.disabled=!editable;
-              c.addEventListener('change',()=>{
-                rights[action]=c.checked;
-                const view=row.querySelector('input[data-permission="ver"]');
-                const manage=row.querySelector('input[data-permission="gestionar"]');
-                if(action==='ver'&&!c.checked){rights.gestionar=false;if(manage)manage.checked=false;}
-                if(action==='gestionar'&&c.checked){rights.ver=true;if(view)view.checked=true;}
-              });
-              wrapper.append(c);return wrapper;
-            };
-            row.append(check('ver'),check('gestionar'));
-          }else{
-            const marker=el('small','permission-tree-readonly',
-              'Permiso general del módulo');
-            row.append(marker);
-          }
-          children.appendChild(row);
-        }
-        details.appendChild(children);
-      }
-      tree.appendChild(details);
-    }
-    form.appendChild(tree);
-    const footer=el('div','profile-permission-footer');
-    if(editable){
-      const save=el('button','button primary','Guardar permisos del perfil');
-      save.type='submit';footer.appendChild(save);
-    }else footer.appendChild(el('p','catalog-footnote',
-      'La administración tiene acceso reservado y su perfil no puede modificarse aquí.'));
-    form.appendChild(footer);
-    form.addEventListener('submit',async event=>{
-      event.preventDefault();if(!editable||busy)return;
-      busy=true;
-      try{
-        await api().saveRoleCatalogPermissions(role.id,changes,navChanges);
-        status('Permisos de submódulos guardados en el perfil '+role.nombre+'.');
-        await load();
-      }catch(error){
-        status('No fue posible guardar el perfil (HTTP '+(error.status||'conexión')+').',true);
-      }finally{busy=false;}
-    });
-    root.appendChild(form);
-  }
-  window.RutaHDPerfiles=Object.freeze({mount});
+  load();
+ }
+ window.RutaHDPerfiles=Object.freeze({mount});
 })();
