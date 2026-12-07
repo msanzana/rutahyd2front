@@ -1,0 +1,20 @@
+name: Validar perfiles arbol V109 (sin despliegue)
+on:
+  push:
+    branches: [feature/v109-perfiles-arbol-crud]
+    paths: ['assets/js/perfiles.js','assets/js/catalogos-api.js','assets/css/perfiles-arbol-v109.css','index.html','tests/perfiles-arbol-v109.mjs','.github/workflows/validar-perfiles-arbol-v109.yml']
+permissions:
+  contents: read
+jobs:
+  dom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check assets/js/perfiles.js && node --check assets/js/catalogos-api.js
+      - run: npm install --no-save --no-package-lock playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/perfiles-arbol-v109.mjs
