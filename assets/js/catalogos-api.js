@@ -395,6 +395,9 @@
     createUser: datos => send('/usuarios','POST',datos),
     updateUser: (userId,datos) => send('/usuarios/'+id(userId),'PUT',datos),
     deleteUser: userId => send('/usuarios/'+id(userId),'DELETE'),
+    profilesTree: () => send('/perfiles/gestion'),
+    createProfileTree: payload => send('/perfiles/gestion','POST',payload),
+    updateProfileTree: (roleId,payload) => send('/perfiles/gestion/'+id(roleId),'PUT',payload),
     roleCatalogPermissions: () => send('/perfiles/catalogos'),
     usersForProfiles: () => send('/perfiles/usuarios'),
     assignUserRole: (userId,roleId) =>
