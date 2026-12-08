@@ -16,5 +16,5 @@ jobs:
           node-version: '22'
       - run: node --check assets/js/perfiles.js && node --check assets/js/catalogos-api.js
       - run: npm install --no-save --no-package-lock playwright@1.51.1
-      - run: npx playwright install --with-deps chromium
+      - run: node node_modules/playwright/cli.js install --with-deps chromium
       - run: node tests/perfiles-arbol-v109.mjs
